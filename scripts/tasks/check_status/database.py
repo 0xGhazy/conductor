@@ -13,23 +13,30 @@ import socket
 import struct
 from urllib.parse import urlsplit
 
-URL_VAR = "SPRING_DATASOURCE_URL"
-USER_VAR = "SPRING_DATASOURCE_USERNAME"
-PASSWORD_VAR = "SPRING_DATASOURCE_PASSWORD"
+URL_VARS = ("WEAVER_DATABASE_URL", "WEAVER_DATASOURCE_URL", "SPRING_DATASOURCE_URL")
+USER_VARS = ("WEAVER_DATABASE_USERNAME", "WEAVER_DATASOURCE_USERNAME", "SPRING_DATASOURCE_USERNAME")
+PASSWORD_VARS = ("WEAVER_DATABASE_PASSWORD", "WEAVER_DATASOURCE_PASSWORD", "SPRING_DATASOURCE_PASSWORD")
 
 
-def parse_jdbc_url(url):
+def _resolve_env(candidates):
+    for name in candidates:
+        if name in os.environ:
+            return name, os.environ[name]
+    return candidates[0], None
+
+
+def parse_jdbc_url(url, var_name=URL_VARS[0]):
     """'jdbc:postgresql://host:5432/db?x=y' -> (host, port, db)."""
     unresolved = re.findall(r"\$\{([^}:]+)", url)
     if unresolved:
-        raise RuntimeError(f"{URL_VAR} uses undefined variables: {', '.join(unresolved)}")
+        raise RuntimeError(f"{var_name} uses undefined variables: {', '.join(unresolved)}")
     parts = urlsplit(url.removeprefix("jdbc:"))
     try:
         port = parts.port or 5432
     except ValueError:
-        raise RuntimeError(f"{URL_VAR} has an invalid port: {url}")
+        raise RuntimeError(f"{var_name} has an invalid port: {url}")
     if parts.scheme != "postgresql" or not parts.hostname or not parts.path.strip("/"):
-        raise RuntimeError(f"{URL_VAR} is not a postgresql URL: {url}")
+        raise RuntimeError(f"{var_name} is not a postgresql URL: {url}")
     return parts.hostname, port, parts.path.strip("/")
 
 
@@ -135,12 +142,14 @@ def postgres_login(host, port, database, user, password, timeout=5):
 
 def check_database(sp):
     """Pipeline stage: read the datasource from .env and log in to PostgreSQL."""
-    missing = [var for var in (URL_VAR, USER_VAR, PASSWORD_VAR) if var not in os.environ]
+    url_var, url = _resolve_env(URL_VARS)
+    user_var, user = _resolve_env(USER_VARS)
+    _, password = _resolve_env(PASSWORD_VARS)
+    missing = [var for var, val in ((url_var, url), (user_var, user), (PASSWORD_VARS[0], password)) if val is None]
     if missing:
         raise RuntimeError(f"not set in .env: {', '.join(missing)}")
 
-    host, port, database = parse_jdbc_url(os.environ[URL_VAR])
-    user = os.environ[USER_VAR]
+    host, port, database = parse_jdbc_url(url, url_var)
     sp.info(f"connecting to {host}:{port}/{database} as {user}")
-    version = postgres_login(host, port, database, user, os.environ[PASSWORD_VAR])
+    version = postgres_login(host, port, database, user, password)
     sp.success(f"PostgreSQL {version}")

@@ -54,6 +54,39 @@ RUN if [ "$SKIP_UI" = "true" ]; then \
   echo "Using pre-built UI assets"; \
   fi
 
+
+# ===========================================================================================================
+# 1b. Weaver UI builder stage (ui)
+# ===========================================================================================================
+FROM node:22-alpine AS weaver-ui-builder
+
+ARG PREBUILT=false
+ARG SKIP_UI=false
+ARG WEAVER_UI_API_BASE_URL=""
+ARG WEAVER_UI_KEYCLOAK_URL="http://localhost:8085"
+ARG WEAVER_UI_KEYCLOAK_REALM="weaver"
+ARG WEAVER_UI_KEYCLOAK_CLIENT_ID="weaver"
+
+ENV WEAVER_UI_API_BASE_URL=${WEAVER_UI_API_BASE_URL}
+ENV WEAVER_UI_KEYCLOAK_URL=${WEAVER_UI_KEYCLOAK_URL}
+ENV WEAVER_UI_KEYCLOAK_REALM=${WEAVER_UI_KEYCLOAK_REALM}
+ENV WEAVER_UI_KEYCLOAK_CLIENT_ID=${WEAVER_UI_KEYCLOAK_CLIENT_ID}
+
+LABEL maintainer="Hossam Hamdy <hossam.tawfik@vodafone.com>"
+
+COPY ui /conductor/ui
+WORKDIR /conductor/ui
+
+RUN if [ "$SKIP_UI" = "true" ]; then \
+  mkdir -p dist && echo "Weaver UI build skipped (SKIP_UI=true)"; \
+  elif [ "$PREBUILT" = "false" ]; then \
+  npm ci --no-audit --no-fund && \
+  NODE_OPTIONS=--max-old-space-size=4096 npm run build; \
+  else \
+  mkdir -p dist && echo "Using pre-built Weaver UI assets"; \
+  fi
+
+
 # ===========================================================================================================
 # 2. Final stage
 # ===========================================================================================================
@@ -74,10 +107,11 @@ COPY docker/server/bin /app
 COPY docker/server/config /app/config
 COPY --from=builder /conductor/server/target/conductor-server.jar /app/libs/conductor-server.jar
 
-# Copy compiled UI assets to nginx www directory
+# Copy compiled UI assets to nginx www directories
 WORKDIR /usr/share/nginx/html
 RUN rm -rf ./*
 COPY --from=ui-builder /conductor/ui-next/dist .
+COPY --from=weaver-ui-builder /conductor/ui/dist /usr/share/nginx/weaver-ui
 COPY docker/server/nginx/nginx.conf  /etc/nginx/conf.d/default.conf
 
 # Copy the files for the server into the app folders

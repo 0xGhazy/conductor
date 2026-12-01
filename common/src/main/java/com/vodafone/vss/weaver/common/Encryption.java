@@ -42,7 +42,7 @@ public class Encryption {
     private final SecureRandom rnd = new SecureRandom();
 
     public Encryption(
-            @Value("${security.crypto.key-b64:" + DEFAULT_DEV_KEY + "}") String base64) {
+            @Value("${weaver.crypto.key-b64:${WEAVER_CRYPTO_KEY_B64:${security.crypto.key-b64:" + DEFAULT_DEV_KEY + "}}}") String base64) {
         if (base64 == null || base64.isBlank()) {
             base64 = DEFAULT_DEV_KEY;
         }

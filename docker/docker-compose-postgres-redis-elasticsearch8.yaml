@@ -23,11 +23,16 @@ services:
       args:
         YARN_OPTS: ${YARN_OPTS}
         INDEXING_BACKEND: elasticsearch8
+        WEAVER_UI_API_BASE_URL: ${WEAVER_UI_API_BASE_URL:-}
+        WEAVER_UI_KEYCLOAK_URL: ${WEAVER_UI_KEYCLOAK_URL:-http://localhost:8085}
+        WEAVER_UI_KEYCLOAK_REALM: ${WEAVER_UI_KEYCLOAK_REALM:-weaver}
+        WEAVER_UI_KEYCLOAK_CLIENT_ID: ${WEAVER_UI_KEYCLOAK_CLIENT_ID:-weaver}
     networks:
       - internal
     ports:
       - "${WEAVER_SERVER_PORT:-8080}:8080"
       - 8127:5000
+      - "${WEAVER_FRONTEND_PORT:-5173}:5173"
     volumes:
       - ./server/config:/app/config
     healthcheck:

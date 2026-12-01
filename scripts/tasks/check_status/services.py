@@ -10,7 +10,7 @@ from .web import env, env_flag, get_json, http_get, parse_json
 def check_server(sp):
     scheme = "https" if env_flag("WEAVER_TLS_ENABLED") else "http"
     host = env("WEAVER_HOST", "localhost")
-    port = env("WEAVER_PORT", env("SERVER_PORT", "9090"))
+    port = env("WEAVER_PORT", env("WEAVER_SERVER_PORT", env("SERVER_PORT", "9090")))
     base = f"{scheme}://{host}:{port}"
     url = _server_url(base, "WEAVER_HEALTH_URL", "/actuator/health")
     sp.info(f"requesting {url}")

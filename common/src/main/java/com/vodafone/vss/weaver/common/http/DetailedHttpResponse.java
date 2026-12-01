@@ -18,7 +18,7 @@ package com.vodafone.vss.weaver.common.http;
 import java.util.UUID;
 
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 
 /**
  * Detailed HTTP response including diagnostics and timing for ad-hoc execution endpoints.
@@ -26,7 +26,7 @@ import org.springframework.http.HttpStatus;
 public record DetailedHttpResponse(
         String executionStatus,
         long durationMs,
-        HttpStatus statusCode,
+        HttpStatusCode statusCode,
         UUID requestId,
         HttpHeaders headers,
         Object body

@@ -18,6 +18,8 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
   },
   envDir,
+  // Expose only VITE_* and WEAVER_UI_* variables to client code so backend secrets in root .env are never bundled.
+  envPrefix: ['VITE_', 'WEAVER_UI_'],
   // Keep Vite's optimized deps cache out of `node_modules` to reduce Windows file-lock issues
   // (e.g. EBUSY rename errors and "Outdated Optimize Dep" 504s).
   cacheDir: '.vite',

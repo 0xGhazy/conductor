@@ -7,8 +7,6 @@ Pull Request type
 - [ ] WHOSUSING.md
 - [ ] Other (please describe):
 
-**NOTE**: Please remember to run `./gradlew spotlessApply` to fix any format violations.
-
 Changes in this PR
 ----
 
