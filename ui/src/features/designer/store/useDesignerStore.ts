@@ -243,6 +243,7 @@ export interface DesignerState {
   deleteSelectedEdge: () => void;
   deleteSelectedNode: (onError?: (msg: string) => void) => boolean;
   toggleScope: (scopeId: string) => void;
+  toggleDoWhileCollapsed: (nodeId: string) => void;
   focusScope: (scopeId: string | null) => void;
   exitScopeFocus: () => void;
   groupSelectedIntoScope: (onSuccess?: (scopeId: string) => void, onError?: (msg: string) => void) => boolean;
@@ -298,19 +299,21 @@ export const rearrangeNodes = (
     visibleGraph.edges,
     { direction }
   );
-  const positionMap = new Map(
-    layoutedVisibleNodes.map((n) => [n.id, n.position])
+  const layoutMap = new Map(
+    layoutedVisibleNodes.map((n) => [n.id, n])
   );
   return nodes.map((node) => {
-    const newPos = positionMap.get(node.id);
-    return newPos
-      ? {
-          ...node,
-          position: newPos,
-          sourcePosition: direction === "LR" ? "right" : "bottom",
-          targetPosition: direction === "LR" ? "left" : "top",
-        }
-      : node;
+    const layouted = layoutMap.get(node.id);
+    if (!layouted) return node;
+    return {
+      ...node,
+      position: layouted.position,
+      ...(layouted.width !== undefined ? { width: layouted.width } : {}),
+      ...(layouted.height !== undefined ? { height: layouted.height } : {}),
+      ...(layouted.style !== undefined ? { style: layouted.style } : {}),
+      sourcePosition: direction === "LR" ? "right" : "bottom",
+      targetPosition: direction === "LR" ? "left" : "top",
+    };
   });
 };
 
@@ -358,18 +361,39 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       edges: typeof edgesOrFn === "function" ? edgesOrFn(state.edges) : edgesOrFn,
     })),
   onNodesChange: (changes) => {
-    const nextNodes = applyNodeChanges(changes, get().nodes);
+    const prevNodes = get().nodes;
+    const nextNodes = applyNodeChanges(changes, prevNodes);
     const hasRemoval = changes.some((c) => c.type === "remove");
-    if (hasRemoval && nextNodes.length > 0) {
-      set({ nodes: nextNodes, workflowStatus: "MODIFIED" });
-      // Defer the (dagre) re-layout out of React Flow's change handler so removal stays responsive.
+    const prevById = new Map(prevNodes.map((n) => [n.id, n]));
+    const hasDoWhileChildResize = changes.some((c) => {
+      if (c.type !== "dimensions") return false;
+      const prev = prevById.get(c.id);
+      const next = nextNodes.find((n) => n.id === c.id);
+      if (!next?.parentId) return false;
+      const parent = prevById.get(next.parentId);
+      if (parent?.type !== "DO_WHILE") return false;
+      return (
+        prev?.measured?.width !== next.measured?.width ||
+        prev?.measured?.height !== next.measured?.height
+      );
+    });
+
+    if ((hasRemoval || hasDoWhileChildResize) && nextNodes.length > 0) {
+      set(
+        hasRemoval
+          ? { nodes: nextNodes, workflowStatus: "MODIFIED" }
+          : { nodes: nextNodes }
+      );
+      // Defer the (dagre) re-layout out of React Flow's change handler so removal and resizing stay responsive.
       window.requestAnimationFrame(() => {
         const { nodes, edges, focusedScopeId, flowInstance, layoutDirection } = get();
         if (nodes.length === 0) return;
         set({ nodes: rearrangeNodes(nodes, edges, focusedScopeId, layoutDirection) });
-        window.requestAnimationFrame(() => {
-          flowInstance?.fitView?.({ duration: 450, padding: 0.1, minZoom: 0.2, maxZoom: 1.2 });
-        });
+        if (hasRemoval) {
+          window.requestAnimationFrame(() => {
+            flowInstance?.fitView?.({ duration: 450, padding: 0.1, minZoom: 0.2, maxZoom: 1.2 });
+          });
+        }
       });
       return;
     }
@@ -733,6 +757,7 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
     };
 
     let nextEdges = edges;
+    let expandedDoWhileId: string | null = null;
 
     if (pendingConnectionSource) {
       const parsed = parsePendingConnection(pendingConnectionSource);
@@ -742,65 +767,122 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         ? "workflow-entry-point"
         : (parsed?.handleId || undefined);
 
-      // Check if there was an existing edge from source
-      const existingOutgoingEdge = edges.find((e) => {
-        const matchesSource = isStartNodeId(sourceId)
-          ? isStartNodeId(e.source)
-          : e.source === sourceId;
-        if (!matchesSource) return false;
-        if (sourceHandle) {
-          return e.sourceHandle === sourceHandle;
-        }
-        return true;
-      });
+      const sourceNode = nodes.find((n) => n.id === sourceId);
+      const isDoWhileLoopAdd =
+        sourceHandle === "loopBody" &&
+        (sourceNode?.type === "DO_WHILE" || sourceNode?.type === "DO_WHILE_ACTION");
 
-      const newEdge: Edge = {
-        id: buildEdgeId(),
-        source: sourceId,
-        sourceHandle: sourceHandle || undefined,
-        target: id,
-        type: "step",
-        animated: false,
-        markerEnd: BASE_EDGE_MARKER,
-        style: BASE_EDGE_STYLE,
-        data: {},
-      };
+      if (isDoWhileLoopAdd && sourceNode) {
+        expandedDoWhileId = sourceNode.id;
+        newNode.parentId = sourceNode.id;
+        newNode.extent = "parent";
+        newNode.zIndex = 10;
 
-      if (existingOutgoingEdge) {
-        if (built.type !== "TERMINATE") {
-          // Splice/insert new node between source and existing target
-          const downstreamEdge: Edge = {
+        const existingChildren = nodes.filter((n) => n.parentId === sourceNode.id);
+        if (existingChildren.length > 0) {
+          const childIds = new Set(existingChildren.map((c) => c.id));
+          const childrenWithInternalOutgoing = new Set(
+            edges
+              .filter((e) => childIds.has(e.source) && childIds.has(e.target))
+              .map((e) => e.source)
+          );
+          const lastChild =
+            existingChildren.find((c) => !childrenWithInternalOutgoing.has(c.id)) ||
+            existingChildren[existingChildren.length - 1];
+
+          const innerEdge: Edge = {
             id: buildEdgeId(),
-            source: id,
-            target: existingOutgoingEdge.target,
+            source: lastChild.id,
+            target: id,
             type: "step",
             animated: false,
             markerEnd: BASE_EDGE_MARKER,
             style: BASE_EDGE_STYLE,
             data: {},
           };
-          nextEdges = dedupeEdges(
-            edges
-              .filter((e) => e.id !== existingOutgoingEdge.id)
-              .concat(newEdge, downstreamEdge)
-          );
-        } else {
-          // Terminate node replaces the existing branch from source
-          nextEdges = dedupeEdges(
-            edges
-              .filter((e) => e.id !== existingOutgoingEdge.id)
-              .concat(newEdge)
-          );
+          nextEdges = dedupeEdges(edges.concat(innerEdge));
         }
       } else {
-        nextEdges = dedupeEdges(edges.concat(newEdge));
+        if (sourceNode?.parentId) {
+          const parentNode = nodes.find((n) => n.id === sourceNode.parentId);
+          if (parentNode?.type === "DO_WHILE" || parentNode?.type === "DO_WHILE_ACTION") {
+            newNode.parentId = parentNode.id;
+            newNode.extent = "parent";
+            newNode.zIndex = 10;
+          }
+        }
+
+        // Check if there was an existing edge from source
+        const existingOutgoingEdge = edges.find((e) => {
+          const matchesSource = isStartNodeId(sourceId)
+            ? isStartNodeId(e.source)
+            : e.source === sourceId;
+          if (!matchesSource) return false;
+          if (sourceHandle) {
+            return e.sourceHandle === sourceHandle;
+          }
+          return true;
+        });
+
+        const newEdge: Edge = {
+          id: buildEdgeId(),
+          source: sourceId,
+          sourceHandle: sourceHandle || undefined,
+          target: id,
+          type: "step",
+          animated: false,
+          markerEnd: BASE_EDGE_MARKER,
+          style: BASE_EDGE_STYLE,
+          data: {},
+        };
+
+        if (existingOutgoingEdge) {
+          if (built.type !== "TERMINATE") {
+            // Splice/insert new node between source and existing target
+            const downstreamEdge: Edge = {
+              id: buildEdgeId(),
+              source: id,
+              target: existingOutgoingEdge.target,
+              type: "step",
+              animated: false,
+              markerEnd: BASE_EDGE_MARKER,
+              style: BASE_EDGE_STYLE,
+              data: {},
+            };
+            nextEdges = dedupeEdges(
+              edges
+                .filter((e) => e.id !== existingOutgoingEdge.id)
+                .concat(newEdge, downstreamEdge)
+            );
+          } else {
+            // Terminate node replaces the existing branch from source
+            nextEdges = dedupeEdges(
+              edges
+                .filter((e) => e.id !== existingOutgoingEdge.id)
+                .concat(newEdge)
+            );
+          }
+        } else {
+          nextEdges = dedupeEdges(edges.concat(newEdge));
+        }
       }
     }
 
-    const nextNodes = nodes.concat(newNode);
+    const nextNodes = nodes
+      .map((n) =>
+        expandedDoWhileId && n.id === expandedDoWhileId && (n.data as any)?.collapsed
+          ? { ...n, data: { ...n.data, collapsed: false } }
+          : n
+      )
+      .concat(newNode);
 
-    // Auto-layout top-to-bottom on EVERY node addition
-    const layoutedNodes = rearrangeNodes(nextNodes, nextEdges, focusedScopeId);
+    // Auto-layout in current layout direction on EVERY node addition
+    const layoutedNodes = rearrangeNodes(
+      nextNodes,
+      nextEdges,
+      focusedScopeId,
+      get().layoutDirection
+    );
 
     get().takeSnapshot();
     set({
@@ -838,9 +920,13 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
     const id = selectedNode.id;
     if (isStartNodeId(id) || id === "end" || isEndNode(selectedNode)) return false;
 
+    const isDoWhileContainer =
+      selectedNode.type === "DO_WHILE" || selectedNode.type === "DO_WHILE_ACTION";
     const deletedNodeIds = isScopeNode(selectedNode)
       ? new Set([id, ...getScopeDescendantIds(nodes, id)])
-      : new Set([id]);
+      : isDoWhileContainer
+        ? new Set([id, ...nodes.filter((n) => n.parentId === id).map((n) => n.id)])
+        : new Set([id]);
 
     const outgoingEdges = edges.filter(
       (e) => deletedNodeIds.has(e.source) && !deletedNodeIds.has(e.target)
@@ -931,6 +1017,30 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
     set((state) => ({
       nodes: toggleScopeCollapsed(state.nodes, scopeId),
     }));
+  },
+
+  toggleDoWhileCollapsed: (nodeId: string) => {
+    set((state) => {
+      const updatedNodes = state.nodes.map((node) => {
+        if (node.id !== nodeId) return node;
+        const nextCollapsed = !Boolean((node.data as any)?.collapsed);
+        return {
+          ...node,
+          data: {
+            ...(node.data || {}),
+            collapsed: nextCollapsed,
+          },
+        };
+      });
+      return {
+        nodes: rearrangeNodes(
+          updatedNodes,
+          state.edges,
+          state.focusedScopeId,
+          state.layoutDirection
+        ),
+      };
+    });
   },
 
   focusScope: (scopeId: string | null) => {

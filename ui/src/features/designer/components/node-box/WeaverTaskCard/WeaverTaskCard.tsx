@@ -45,7 +45,8 @@ export const WeaverTaskCard: React.FC<WeaverTaskCardProps> = memo(
         arrow
         placement="top"
         enterDelay={300}
-        leaveDelay={100}
+        enterNextDelay={300}
+        disableInteractive
       >
         <span className={styles.cardWrapper}>
           <button

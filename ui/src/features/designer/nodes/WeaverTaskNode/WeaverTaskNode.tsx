@@ -189,7 +189,8 @@ const WeaverTaskNodeBase: React.FC<WeaverTaskNodeProps> = ({
           arrow
           placement="top"
           enterDelay={300}
-          leaveDelay={100}
+          enterNextDelay={300}
+          disableInteractive
           disableHoverListener={!description}
         >
           <div className="action-node-card-frame">
@@ -272,6 +273,9 @@ const WeaverTaskNodeBase: React.FC<WeaverTaskNodeProps> = ({
               title={isPending ? "Click to cancel node connection" : "Add next node"}
               arrow
               placement={isSourceRight ? "right" : "bottom"}
+              enterDelay={300}
+              enterNextDelay={300}
+              disableInteractive
             >
               <Handle
                 type="source"

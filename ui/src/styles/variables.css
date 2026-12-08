@@ -44,6 +44,7 @@ html[data-theme="light"] {
   --node-color-validation: var(--hue-green);
   --node-color-switch: var(--hue-cyan);
   --node-color-foreach: var(--hue-lime);
+  --node-color-dowhile: var(--hue-orange);
   --node-color-wait: var(--hue-amber);
   --node-color-terminate: var(--hue-red);
   --node-color-respond: var(--hue-pink);

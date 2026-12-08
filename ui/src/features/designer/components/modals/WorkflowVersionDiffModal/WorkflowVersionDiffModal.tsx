@@ -59,6 +59,8 @@ const diffNodeTypes = {
   WAIT_ACTION: DiffNode,
   DELAY_ACTION: DiffNode,
   FOREACH_ACTION: DiffNode,
+  DO_WHILE: DiffNode,
+  DO_WHILE_ACTION: DiffNode,
   REDIS_ACTION: DiffNode,
   RULE_ENGINE_ACTION: DiffNode,
   SUBWORKFLOW_ACTION: DiffNode,

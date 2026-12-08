@@ -13,6 +13,7 @@ export const TASK_NODE_COLORS = {
   validation: "var(--node-color-validation)",
   switch: "var(--node-color-switch)",
   forEach: "var(--node-color-foreach)",
+  doWhile: "var(--node-color-dowhile)",
   wait: "var(--node-color-wait)",
   terminate: "var(--node-color-terminate)",
   respond: "var(--node-color-respond)",

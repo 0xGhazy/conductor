@@ -5,6 +5,7 @@ import {
   getStoredLayoutDirection,
   setStoredLayoutDirection,
 } from "./autoLayout";
+import { deriveVisibleScopeGraph } from "../services/scopeGraph";
 
 describe("calculateAutoLayout", () => {
   const sampleNodes: Node[] = [
@@ -384,6 +385,64 @@ describe("calculateAutoLayout", () => {
     const posNext = nodes.find((n) => n.id === "next_node")!.position.x;
 
     expect(posBody).toBeLessThan(posNext);
+  });
+
+  it("expands DO_WHILE container dimensions to wrap wide measured child nodes", () => {
+    const doWhileNodes: Node[] = [
+      { id: "do_while_1", type: "DO_WHILE", position: { x: 0, y: 0 }, data: {} },
+      {
+        id: "http_child",
+        parentId: "do_while_1",
+        position: { x: 0, y: 0 },
+        measured: { width: 420, height: 100 },
+        data: {},
+      },
+    ];
+
+    const { nodes } = calculateAutoLayout(doWhileNodes, [], { direction: "TB" });
+    const container = nodes.find((n) => n.id === "do_while_1")!;
+    const child = nodes.find((n) => n.id === "http_child")!;
+
+    expect(container.width).toBeGreaterThanOrEqual(420 + 56);
+    expect(container.height).toBeGreaterThanOrEqual(100 + 76 + 48);
+    expect(child.position.x).toBeGreaterThanOrEqual(28);
+    expect(child.position.x + 420).toBeLessThanOrEqual(container.width! - 28);
+  });
+
+  it("hides DO_WHILE child nodes when collapsed while keeping the DO_WHILE node visible", () => {
+    const nodes: any[] = [
+      { id: "workflow-entry-point", type: "START", position: { x: 0, y: 0 }, data: {} },
+      {
+        id: "do_while_1",
+        type: "DO_WHILE",
+        position: { x: 0, y: 100 },
+        data: { collapsed: true },
+      },
+      {
+        id: "http_child",
+        type: "HTTP_ACTION",
+        parentId: "do_while_1",
+        position: { x: 28, y: 76 },
+        data: {},
+      },
+    ];
+    const edges: any[] = [
+      { id: "e1", source: "workflow-entry-point", target: "do_while_1" },
+    ];
+
+    const collapsedGraph = deriveVisibleScopeGraph(nodes, edges, null);
+    expect(collapsedGraph.nodes.map((n) => n.id)).toEqual([
+      "workflow-entry-point",
+      "do_while_1",
+    ]);
+
+    nodes[1] = { ...nodes[1], data: { collapsed: false } };
+    const expandedGraph = deriveVisibleScopeGraph(nodes, edges, null);
+    expect(expandedGraph.nodes.map((n) => n.id)).toEqual([
+      "workflow-entry-point",
+      "do_while_1",
+      "http_child",
+    ]);
   });
 
   describe("Layout direction localStorage helpers", () => {

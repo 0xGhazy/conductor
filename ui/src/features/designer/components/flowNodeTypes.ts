@@ -4,6 +4,7 @@ import { UniversalActionNode } from "@/features/designer/components/actions/Univ
 import { StartNode } from "@/features/designer/components/actions/start";
 import { EndNode } from "@/features/designer/components/actions/end";
 import { ScopeNode } from "@/features/designer/components/actions/ScopeNode";
+import { DoWhileNode } from "@/features/designer/components/actions/dowhile/DoWhileNode";
 import { WeaverBranchEdge } from "@/features/designer/components/edges/WeaverBranchEdge";
 import { SCOPE_NODE_TYPE } from "@/features/designer/services/scopeGraph";
 import { useDesignerStore } from "@/features/designer/store/useDesignerStore";
@@ -72,6 +73,9 @@ export const DESIGNER_NODE_TYPES: Record<string, DesignerNodeComponent> = {
   DELAY_ACTION: actionNodeType("WAIT_ACTION"),
   FOREACH_ACTION: actionNodeType("FOREACH_ACTION"),
   FOREACH: actionNodeType("FOREACH_ACTION"),
+  DO_WHILE: DoWhileNode as DesignerNodeComponent,
+  DO_WHILE_ACTION: DoWhileNode as DesignerNodeComponent,
+  doWhileAction: DoWhileNode as DesignerNodeComponent,
   REDIS_ACTION: actionNodeType("REDIS_ACTION"),
   redisAction: actionNodeType("REDIS_ACTION"),
   RULE_ENGINE_ACTION: actionNodeType("RULE_ENGINE_ACTION"),

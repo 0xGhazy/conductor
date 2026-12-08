@@ -68,6 +68,13 @@ const providerForEach = () => [
   "output.errors",
 ];
 
+const providerDoWhile = () => [
+  "output",
+  "output.iteration",
+  "output.loopItem",
+  "output.loopIndex",
+];
+
 export const NODE_SUGGESTION_PROVIDERS = {
   HTTP_ACTION: providerHttp,
   DATABASE_ACTION: providerDatabase,
@@ -79,6 +86,8 @@ export const NODE_SUGGESTION_PROVIDERS = {
   WAIT: providerWait,
   FOREACH_ACTION: providerForEach,
   FOREACH: providerForEach,
+  DO_WHILE: providerDoWhile,
+  DO_WHILE_ACTION: providerDoWhile,
   TERMINATE: providerTerminate,
   terminateAction: providerTerminate,
 };

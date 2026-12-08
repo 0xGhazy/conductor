@@ -459,8 +459,13 @@ export const getSourceHandleIndex = (
     return 0;
   }
 
-  // 2. ForEach action
-  if (nodeType === "FOREACH_ACTION" || nodeType === "FOREACH") {
+  // 2. ForEach & DoWhile loop actions
+  if (
+    nodeType === "FOREACH_ACTION" ||
+    nodeType === "FOREACH" ||
+    nodeType === "DO_WHILE" ||
+    nodeType === "DO_WHILE_ACTION"
+  ) {
     const handleStr = String(sourceHandle || "").toLowerCase();
     if (handleStr.includes("loop") || handleStr === "loopbody") {
       return 0; // Loop body (left handle ~30%)
@@ -646,6 +651,39 @@ export const computeStyledEdges = (
       }
     }
 
+    if (sourceNode?.type === "DO_WHILE" || sourceNode?.type === "DO_WHILE_ACTION") {
+      if (edge.sourceHandle === "loopBody") {
+        return {
+          ...baseEdge,
+          label: "Loop Body",
+          markerEnd: { ...BASE_EDGE_MARKER, color: "#ea580c" },
+          style: {
+            ...baseEdge.style,
+            stroke: "#ea580c",
+          },
+          data: {
+            ...baseEdge.data,
+            labelColor: "#ea580c",
+          },
+        };
+      }
+      if (edge.sourceHandle === "next") {
+        return {
+          ...baseEdge,
+          label: "Next",
+          markerEnd: { ...BASE_EDGE_MARKER, color: "#3b82f6" },
+          style: {
+            ...baseEdge.style,
+            stroke: "#3b82f6",
+          },
+          data: {
+            ...baseEdge.data,
+            labelColor: "#3b82f6",
+          },
+        };
+      }
+    }
+
     if (edgeNote) {
       return {
         ...baseEdge,
@@ -661,10 +699,16 @@ export const validateOrphanNodes = (
   nodesToCheck: any[] = [],
   edgesToCheck: any[] = []
 ): { valid: boolean; message: string | null } => {
+  const doWhileContainerIds = new Set(
+    nodesToCheck
+      .filter((n) => n.type === "DO_WHILE" || n.type === "DO_WHILE_ACTION")
+      .map((n) => n.id)
+  );
   const orphanNodes = nodesToCheck.filter((node) => {
     if (isStartNode(node)) return false;
     if (isScopeNode(node)) return false;
     if (isEndNode(node)) return false;
+    if (node.parentId && doWhileContainerIds.has(node.parentId)) return false;
     return !edgesToCheck.some((edge) => edge.target === node.id);
   });
 
@@ -703,7 +747,14 @@ export const getTerminalNodes = (
   });
 
   // If there are task nodes (nodes other than Start, End, Scope):
-  const taskNodes = nonEndNonScopeNodes.filter((n) => !isStartNode(n));
+  const doWhileContainerIds = new Set(
+    nodes
+      .filter((n) => n.type === "DO_WHILE" || n.type === "DO_WHILE_ACTION")
+      .map((n) => n.id)
+  );
+  const taskNodes = nonEndNonScopeNodes.filter(
+    (n) => !isStartNode(n) && !(n.parentId && doWhileContainerIds.has(n.parentId))
+  );
 
   if (taskNodes.length > 0) {
     return taskNodes.filter((node) => {

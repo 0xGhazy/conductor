@@ -72,6 +72,9 @@ const getNodeIconAndColor = (type: string, id: string) => {
     case "FOREACH_ACTION":
     case "FOREACH":
       return { icon: Repeat, color: "var(--hue-lime, #65A30D)", label: "ForEach" };
+    case "DO_WHILE":
+    case "DO_WHILE_ACTION":
+      return { icon: Repeat, color: "var(--hue-orange, #EA580C)", label: "Do While" };
     case "REDIS_ACTION":
     case "REDIS":
       return { icon: Layers, color: "var(--hue-orange, #EA580C)", label: "Redis" };

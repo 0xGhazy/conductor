@@ -68,6 +68,9 @@ function StartNodeBase({ onStartDoubleClick, onPlusClick }: StartNodeProps) {
         title={isPending ? "Click to cancel node connection" : "Add next node"}
         arrow
         placement={isLR ? "right" : "bottom"}
+        enterDelay={300}
+        enterNextDelay={300}
+        disableInteractive
       >
         <Handle
           type="source"

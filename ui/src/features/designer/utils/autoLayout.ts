@@ -95,6 +95,26 @@ export function getNodeDimensions(node: Node): { width: number; height: number }
     return { width: Math.max(260, handleCount * 90), height: 105 };
   }
 
+  if (node.type === "DO_WHILE" || node.type === "DO_WHILE_ACTION") {
+    if ((node.data as any)?.collapsed) {
+      return { width: 280, height: 64 };
+    }
+    const styleWidth = Number((node.style as any)?.width);
+    const styleHeight = Number((node.style as any)?.height);
+    return {
+      width: Number.isFinite(node.width) && (node.width ?? 0) > 0
+        ? (node.width as number)
+        : Number.isFinite(styleWidth) && styleWidth > 0
+          ? styleWidth
+          : 300,
+      height: Number.isFinite(node.height) && (node.height ?? 0) > 0
+        ? (node.height as number)
+        : Number.isFinite(styleHeight) && styleHeight > 0
+          ? styleHeight
+          : 180,
+    };
+  }
+
   if (isScopeNode(node)) {
     const bounds = (node.data as any)?.bounds;
     return {
@@ -846,17 +866,123 @@ export function calculateAutoLayout(
   const nodeSep = options.nodeSep ?? SIBLING_GAP;
   const rankSep = options.rankSep ?? LAYER_GAP;
 
+  const isDoWhileContainer = (n: Node) =>
+    n.type === "DO_WHILE" || n.type === "DO_WHILE_ACTION";
+  const doWhileContainerIds = new Set(nodes.filter(isDoWhileContainer).map((n) => n.id));
+  const doWhileChildIds = new Set<string>();
+  const doWhileChildrenByParent = new Map<string, Node[]>();
+
+  nodes.forEach((n) => {
+    if (n.parentId && doWhileContainerIds.has(n.parentId)) {
+      doWhileChildIds.add(n.id);
+      if (!doWhileChildrenByParent.has(n.parentId)) {
+        doWhileChildrenByParent.set(n.parentId, []);
+      }
+      doWhileChildrenByParent.get(n.parentId)!.push(n);
+    }
+  });
+
+  // Layout inner loop-body nodes inside each DO_WHILE container and size the container
+  const laidOutChildren: Node[] = [];
+  const containerDimensions = new Map<string, { width: number; height: number }>();
+  const INNER_PADDING_X = 28;
+  const INNER_HEADER_HEIGHT = 76;
+  const INNER_PADDING_BOTTOM = 48;
+
+  doWhileContainerIds.forEach((containerId) => {
+    const containerNode = nodes.find((n) => n.id === containerId);
+    if ((containerNode?.data as any)?.collapsed) {
+      containerDimensions.set(containerId, { width: 280, height: 64 });
+      return;
+    }
+    const children = doWhileChildrenByParent.get(containerId) || [];
+    if (children.length === 0) {
+      containerDimensions.set(containerId, { width: 300, height: 180 });
+      return;
+    }
+
+    const childIds = new Set(children.map((c) => c.id));
+    const internalEdges = edges.filter(
+      (e) => childIds.has(e.source) && childIds.has(e.target)
+    );
+    const { nodes: passChildren } = runLayoutPass(
+      children,
+      internalEdges,
+      direction,
+      32,
+      48
+    );
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    passChildren.forEach((c) => {
+      const dims = getNodeDimensions(c);
+      minX = Math.min(minX, c.position.x);
+      minY = Math.min(minY, c.position.y);
+      maxX = Math.max(maxX, c.position.x + dims.width);
+      maxY = Math.max(maxY, c.position.y + dims.height);
+    });
+
+    const contentWidth = Math.max(180, maxX - minX);
+    const contentHeight = Math.max(70, maxY - minY);
+    const containerWidth = Math.max(300, Math.round(contentWidth + INNER_PADDING_X * 2));
+    const containerHeight = Math.max(
+      180,
+      Math.round(INNER_HEADER_HEIGHT + contentHeight + INNER_PADDING_BOTTOM)
+    );
+    containerDimensions.set(containerId, {
+      width: containerWidth,
+      height: containerHeight,
+    });
+
+    const horizontalOffset = Math.round((containerWidth - contentWidth) / 2);
+    passChildren.forEach((c) => {
+      laidOutChildren.push({
+        ...c,
+        zIndex: 10,
+        position: {
+          x: Math.round(c.position.x - minX + horizontalOffset),
+          y: Math.round(c.position.y - minY + INNER_HEADER_HEIGHT),
+        },
+        sourcePosition: direction === "LR" ? "right" : "bottom",
+        targetPosition: direction === "LR" ? "left" : "top",
+      } as Node);
+    });
+  });
+
+  const topLevelNodes = nodes
+    .filter((n) => !doWhileChildIds.has(n.id))
+    .map((n) => {
+      const dims = containerDimensions.get(n.id);
+      if (!dims) return n;
+      return {
+        ...n,
+        zIndex: 0,
+        width: dims.width,
+        height: dims.height,
+        style: { ...(n.style || {}), width: dims.width, height: dims.height },
+      };
+    });
+  const topLevelEdges = edges.filter(
+    (e) => !doWhileChildIds.has(e.source) && !doWhileChildIds.has(e.target)
+  );
+  const internalEdgesAll = edges.filter(
+    (e) => doWhileChildIds.has(e.source) || doWhileChildIds.has(e.target)
+  );
+
   // The End node is connected (via ghost edges) to every terminal node. Feeding those
   // edges into the layered/compaction passes drags End along with every subtree shift
   // and widens the graph with long dummy edges, so End is laid out separately below.
   // Callers may pass edges with or without ghost edges, so every edge into End is
   // stripped here to keep the result identical either way.
-  const endNode = nodes.find((n) => isEndNode(n));
-  const layoutNodes = endNode ? nodes.filter((n) => n.id !== endNode.id) : nodes;
-  const layoutEdges = endNode ? edges.filter((e) => e.target !== endNode.id) : edges;
-  const endEdges = endNode ? edges.filter((e) => e.target === endNode.id) : [];
+  const endNode = topLevelNodes.find((n) => isEndNode(n));
+  const layoutNodes = endNode ? topLevelNodes.filter((n) => n.id !== endNode.id) : topLevelNodes;
+  const layoutEdges = endNode ? topLevelEdges.filter((e) => e.target !== endNode.id) : topLevelEdges;
+  const endEdges = endNode ? topLevelEdges.filter((e) => e.target === endNode.id) : [];
   if (layoutNodes.length === 0) {
-    return { nodes, edges };
+    return { nodes: [...topLevelNodes, ...laidOutChildren], edges };
   }
 
   // 1. Layered layout pass with compact spacing
@@ -875,11 +1001,14 @@ export function calculateAutoLayout(
     finalNodes.push(placeEndNode(endNode, finalNodes, layoutEdges, direction));
   }
 
-  const nodesWithPositions = finalNodes.map((n) => ({
-    ...n,
-    sourcePosition: direction === "LR" ? "right" : "bottom",
-    targetPosition: direction === "LR" ? "left" : "top",
-  }));
+  const nodesWithPositions = [
+    ...finalNodes.map((n) => ({
+      ...n,
+      sourcePosition: direction === "LR" ? "right" : "bottom",
+      targetPosition: direction === "LR" ? "left" : "top",
+    })),
+    ...laidOutChildren,
+  ];
 
-  return { nodes: nodesWithPositions, edges: [...branchEdges, ...endEdges] };
+  return { nodes: nodesWithPositions, edges: [...branchEdges, ...internalEdgesAll, ...endEdges] };
 }

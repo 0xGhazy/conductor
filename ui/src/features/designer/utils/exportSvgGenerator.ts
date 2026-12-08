@@ -101,6 +101,8 @@ export const NODE_EXPORT_COLORS: Record<string, { border: string; tagBg: string;
   switch: { border: "#d97706", tagBg: "rgba(217, 119, 6, 0.15)", tagFg: "#d97706", icon: "#d97706" },
   FOREACH_ACTION: { border: "#ea580c", tagBg: "rgba(234, 88, 12, 0.15)", tagFg: "#ea580c", icon: "#ea580c" },
   foreach: { border: "#ea580c", tagBg: "rgba(234, 88, 12, 0.15)", tagFg: "#ea580c", icon: "#ea580c" },
+  DO_WHILE: { border: "#ea580c", tagBg: "rgba(234, 88, 12, 0.15)", tagFg: "#ea580c", icon: "#ea580c" },
+  DO_WHILE_ACTION: { border: "#ea580c", tagBg: "rgba(234, 88, 12, 0.15)", tagFg: "#ea580c", icon: "#ea580c" },
   TERMINATE: { border: "#e11d48", tagBg: "rgba(225, 29, 72, 0.15)", tagFg: "#e11d48", icon: "#e11d48" },
   terminate: { border: "#e11d48", tagBg: "rgba(225, 29, 72, 0.15)", tagFg: "#e11d48", icon: "#e11d48" },
   RESPOND_ACTION: { border: "#059669", tagBg: "rgba(5, 150, 105, 0.15)", tagFg: "#059669", icon: "#059669" },

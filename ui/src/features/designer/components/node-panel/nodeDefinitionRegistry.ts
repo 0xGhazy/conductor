@@ -15,6 +15,7 @@ import {
 } from "./definitions/other";
 import { RedisNodeDefinition } from "./definitions/redis";
 import { WorkflowNodeDefinition } from "./definitions/workflow";
+import { DoWhileNodeDefinition } from "./definitions/dowhile";
 import { isStartNode } from "@/features/designer/utils/designerGraphUtils";
 
 /**
@@ -47,6 +48,9 @@ export const nodeDefinitionRegistry: Record<string, WeaverNodeDefinition> = {
   RULE_ENGINE_ACTION: RuleEngineNodeDefinition,
   FOREACH_ACTION: ForEachNodeDefinition,
   FOREACH: ForEachNodeDefinition,
+  DO_WHILE: DoWhileNodeDefinition,
+  DO_WHILE_ACTION: DoWhileNodeDefinition,
+  doWhileAction: DoWhileNodeDefinition,
   WORKFLOW: WorkflowNodeDefinition,
   workflow: WorkflowNodeDefinition,
   SUB_WORKFLOW: WorkflowNodeDefinition,

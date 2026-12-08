@@ -197,6 +197,32 @@ const createForEachTemplate = () => {
   };
 };
 
+const createDoWhileTemplate = () => {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let suffix = "";
+  for (let i = 0; i < 8; i += 1) {
+    suffix += chars[Math.floor(Math.random() * chars.length)];
+  }
+  const refName = `do_while_${suffix}`;
+  return {
+    kind: "DO_WHILE",
+    name: "Do While",
+    config: {
+      name: refName,
+      referenceName: refName,
+      reference: refName,
+      taskReferenceName: refName,
+      loopMode: "CONDITION",
+      evaluatorType: "javascript",
+      loopCondition: `if ($.${refName}['iteration'] < 3) { true; } else { false; }`,
+      items: "",
+      keepLastN: "",
+      inputParameters: {},
+      loopOver: [],
+    },
+  };
+};
+
 export const NODE_TEMPLATES = {
   httpAction: createHttpTemplate,
   HTTP_ACTION: createHttpTemplate,
@@ -219,6 +245,9 @@ export const NODE_TEMPLATES = {
   VALIDATION_ACTION: createValidationTemplate,
   FOREACH_ACTION: createForEachTemplate,
   FOREACH: createForEachTemplate,
+  DO_WHILE: createDoWhileTemplate,
+  DO_WHILE_ACTION: createDoWhileTemplate,
+  doWhileAction: createDoWhileTemplate,
 };
 
 export const createNodeData = (kind) => {

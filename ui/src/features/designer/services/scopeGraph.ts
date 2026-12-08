@@ -469,7 +469,7 @@ const getAncestorScopeIds = (
     visited.add(parentId);
     const parentNode = nodeMap.get(parentId);
     if (!parentNode) break;
-    if (isScopeNode(parentNode)) {
+    if (isScopeNode(parentNode) || parentNode.type === "DO_WHILE" || parentNode.type === "DO_WHILE_ACTION") {
       ancestors.push(parentNode.id);
     }
     parentId = parentNode.parentId;
@@ -750,10 +750,17 @@ export const deriveVisibleScopeGraph = (
   const allowedIds = focusedScopeId
     ? new Set([focusedScopeId, ...getScopeDescendantIds(nodes, focusedScopeId)])
     : null;
+  const isDoWhileNode = (node: WorkflowNode) =>
+    node.type === "DO_WHILE" || node.type === "DO_WHILE_ACTION";
+
   const collapsedScopeIds = new Set(
     nodes
-      .filter((node) => isScopeNode(node))
-      .filter((node) => node.id !== focusedScopeId && Boolean(getScopeData(node)?.collapsed))
+      .filter((node) => isScopeNode(node) || isDoWhileNode(node))
+      .filter((node) => {
+        if (node.id === focusedScopeId) return false;
+        if (isScopeNode(node)) return Boolean(getScopeData(node)?.collapsed);
+        return Boolean((node.data as Record<string, unknown> | undefined)?.collapsed);
+      })
       .map((node) => node.id)
   );
 
