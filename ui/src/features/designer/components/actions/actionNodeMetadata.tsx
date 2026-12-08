@@ -19,6 +19,8 @@ import { Handle, Position } from "@xyflow/react";
 import { TASK_NODE_COLORS } from "@/features/designer/nodes/WeaverTaskNode/taskNodeColors";
 import { formatUntil, normalizeDuration, normalizeWaitMode } from "./wait/model/waitDto";
 import { buildSwitchCaseHandles, normalizeCases } from "./switch/model/switchDto";
+import { resolveDoWhileMode } from "./dowhile/model/doWhileDto";
+import "./dowhile/DoWhileNode.css";
 
 /**
  * Lightweight, display-only action node metadata (icon, color, label, title/subtitle renderers,
@@ -100,6 +102,30 @@ const renderForEachNodeTitle = (nodeData?: any): ReactNode => {
   return (
     <>
       ForEach <span className="foreach-node-title-value">{nodeData?.name || "Loop"}</span>
+    </>
+  );
+};
+
+// Helper for Do While node title
+const renderDoWhileNodeTitle = (nodeData?: any): ReactNode => {
+  const cfg = nodeData?.config ?? {};
+  const mode = resolveDoWhileMode(cfg);
+  if (mode === "LIST") {
+    const rawItems = String(cfg.items || "").trim();
+    const shortItems = rawItems.length > 20 ? `${rawItems.slice(0, 18)}...` : rawItems;
+    return (
+      <>
+        Do While{" "}
+        <span className="dowhile-node-title-value">{shortItems || "${items}"}</span>
+      </>
+    );
+  }
+  const rawCond = String(cfg.loopCondition || "").trim();
+  const shortCond = rawCond.length > 20 ? `${rawCond.slice(0, 18)}...` : rawCond;
+  return (
+    <>
+      Do While{" "}
+      <span className="dowhile-node-title-value">{shortCond || nodeData?.name || "Loop"}</span>
     </>
   );
 };
@@ -243,6 +269,9 @@ export const ACTION_NODE_DISPLAY_REGISTRY: Record<string, ActionNodeDisplayMeta>
             title={loopPending ? "Click to cancel connection" : "Add node to Loop Body"}
             arrow
             placement={isLR ? "right" : "bottom"}
+            enterDelay={300}
+            enterNextDelay={300}
+            disableInteractive
           >
             <Handle
               type="source"
@@ -266,6 +295,9 @@ export const ACTION_NODE_DISPLAY_REGISTRY: Record<string, ActionNodeDisplayMeta>
             title={nextPending ? "Click to cancel connection" : "Add next node after Loop"}
             arrow
             placement={isLR ? "right" : "bottom"}
+            enterDelay={300}
+            enterNextDelay={300}
+            disableInteractive
           >
             <Handle
               type="source"
@@ -285,6 +317,119 @@ export const ACTION_NODE_DISPLAY_REGISTRY: Record<string, ActionNodeDisplayMeta>
             </Handle>
           </Tooltip>
         </>
+      );
+    },
+  },
+  DO_WHILE: {
+    type: "DO_WHILE",
+    label: "Do While",
+    icon: Repeat,
+    color: TASK_NODE_COLORS.doWhile,
+    hideSourceHandle: true,
+    className: "dowhile-node-card",
+    renderTitle: (data) => renderDoWhileNodeTitle(data),
+    renderCustomHandles: ({
+      id,
+      isLR,
+      pendingConnectionSource,
+      setPendingConnectionSource,
+      setActionsPanelOpen,
+    }) => {
+      const loopPending = pendingConnectionSource === `${id}::loopBody`;
+      const nextPending = pendingConnectionSource === `${id}::next`;
+
+      const onBranchClick = (e: React.MouseEvent, branchId: string) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const pendingKey = `${id}::${branchId}`;
+        if (pendingConnectionSource === pendingKey) {
+          setPendingConnectionSource?.(null);
+        } else {
+          setPendingConnectionSource?.(pendingKey);
+          setActionsPanelOpen?.(true);
+        }
+      };
+
+      return (
+        <div className={isLR ? "relative" : "relative pb-4"}>
+          <Tooltip
+            title={loopPending ? "Click to cancel connection" : "Add node to Loop Body"}
+            arrow
+            placement={isLR ? "right" : "bottom"}
+          >
+            <Handle
+              type="source"
+              position={isLR ? Position.Right : Position.Bottom}
+              id="loopBody"
+              className={`dowhile-handle-plus dowhile-handle-plus--loop ${
+                loopPending ? "dowhile-handle-plus--active" : ""
+              }`}
+              onClick={(e) => onBranchClick(e, "loopBody")}
+              aria-label="Add node to Loop Body"
+              style={{
+                position: "absolute",
+                zIndex: 5,
+                bottom: isLR ? "auto" : -8,
+                top: isLR ? "35%" : "auto",
+                left: isLR ? "auto" : "35%",
+                right: isLR ? -8 : "auto",
+                transform: isLR ? "translateY(-50%)" : "translateX(-50%)",
+                width: 18,
+                height: 18,
+                borderRadius: "50%",
+                background: "#ea580c",
+                border: "2px solid #fff",
+                color: "#ffffff",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                pointerEvents: "auto",
+              }}
+            >
+              <Plus size={10} strokeWidth={2.8} style={{ pointerEvents: "none" }} />
+            </Handle>
+          </Tooltip>
+
+          <Tooltip
+            title={nextPending ? "Click to cancel connection" : "Add next node after Do While"}
+            arrow
+            placement={isLR ? "right" : "bottom"}
+          >
+            <Handle
+              type="source"
+              position={isLR ? Position.Right : Position.Bottom}
+              id="next"
+              className={`dowhile-handle-plus dowhile-handle-plus--next ${
+                nextPending ? "dowhile-handle-plus--active" : ""
+              }`}
+              onClick={(e) => onBranchClick(e, "next")}
+              aria-label="Add next node after Do While"
+              style={{
+                position: "absolute",
+                zIndex: 5,
+                bottom: isLR ? "auto" : -8,
+                top: isLR ? "65%" : "auto",
+                left: isLR ? "auto" : "65%",
+                right: isLR ? -8 : "auto",
+                transform: isLR ? "translateY(-50%)" : "translateX(-50%)",
+                width: 18,
+                height: 18,
+                borderRadius: "50%",
+                background: "#3b82f6",
+                border: "2px solid #fff",
+                color: "#ffffff",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "pointer",
+                pointerEvents: "auto",
+              }}
+            >
+              <Plus size={10} strokeWidth={2.8} style={{ pointerEvents: "none" }} />
+            </Handle>
+          </Tooltip>
+        </div>
       );
     },
   },
@@ -351,6 +496,9 @@ export const ACTION_NODE_DISPLAY_REGISTRY: Record<string, ActionNodeDisplayMeta>
                   }
                   arrow
                   placement={isLR ? "right" : "bottom"}
+                  enterDelay={300}
+                  enterNextDelay={300}
+                  disableInteractive
                 >
                   <Handle
                     type="source"
@@ -442,6 +590,8 @@ export const ACTION_TYPE_ALIASES: Record<string, string> = {
   DELAY_ACTION: "WAIT_ACTION",
   redisAction: "REDIS_ACTION",
   FOREACH: "FOREACH_ACTION",
+  DO_WHILE_ACTION: "DO_WHILE",
+  doWhileAction: "DO_WHILE",
   subworkflow: "WORKFLOW",
   sub_workflow: "WORKFLOW",
   SUB_WORKFLOW: "WORKFLOW",

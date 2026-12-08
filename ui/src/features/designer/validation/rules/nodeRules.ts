@@ -202,6 +202,56 @@ export function validateNodeConfigurations(context: ValidationContext): Workflow
         break;
       }
 
+      case "DO_WHILE":
+      case "DO_WHILE_ACTION":
+      case "DOWHILEACTION": {
+        const hasItems = String(config.items ?? "").trim().length > 0;
+        const mode = config.loopMode === "LIST" || hasItems ? "LIST" : "CONDITION";
+        if (mode === "LIST") {
+          if (!hasItems) {
+            issues.push({
+              id: `dowhile-missing-items-${nodeId}`,
+              severity: "error",
+              code: "DOWHILE_ITEMS_REQUIRED",
+              message: `Do While node "${nodeName}" requires an items expression in List Iteration mode.`,
+              nodeId,
+              fieldPath: "items",
+              description: "Specify the collection expression to iterate over sequentially.",
+            });
+          }
+        } else if (!String(config.loopCondition ?? "").trim()) {
+          issues.push({
+            id: `dowhile-missing-condition-${nodeId}`,
+            severity: "error",
+            code: "DOWHILE_CONDITION_REQUIRED",
+            message: `Do While node "${nodeName}" requires a loopCondition expression.`,
+            nodeId,
+            fieldPath: "loopCondition",
+            description: "Specify the JavaScript condition evaluated after each iteration.",
+          });
+        }
+
+        if (
+          config.keepLastN !== undefined &&
+          config.keepLastN !== null &&
+          String(config.keepLastN).trim() !== ""
+        ) {
+          const parsedKeepLastN = Number(config.keepLastN);
+          if (!Number.isInteger(parsedKeepLastN) || parsedKeepLastN < 1) {
+            issues.push({
+              id: `dowhile-invalid-keeplastn-${nodeId}`,
+              severity: "error",
+              code: "DOWHILE_INVALID_KEEP_LAST_N",
+              message: `Do While node "${nodeName}" keepLastN must be a positive integer.`,
+              nodeId,
+              fieldPath: "keepLastN",
+              description: "Specify a positive integer for iteration retention.",
+            });
+          }
+        }
+        break;
+      }
+
       case "TERMINATE":
       case "TERMINATEACTION": {
         const status = config.status || config.terminationStatus;

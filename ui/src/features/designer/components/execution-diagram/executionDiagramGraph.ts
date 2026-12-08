@@ -50,12 +50,20 @@ export const buildExecutionDiagramGraph = (
   const rawNodes: Node[] = Array.isArray(topology?.nodes) ? topology.nodes : [];
   const rawEdges: Edge[] = Array.isArray(topology?.edges) ? topology.edges : [];
 
+  const doWhileContainerIds = new Set(
+    rawNodes
+      .filter((n) => n?.type === "DO_WHILE" || n?.type === "DO_WHILE_ACTION")
+      .map((n) => n.id)
+  );
+
   const nodes: Node[] = rawNodes
     .filter((node) => node?.id && !isScopeNode(node as WorkflowNode))
     .map((node) => ({
       ...node,
-      parentId: undefined,
-      extent: undefined,
+      parentId:
+        node.parentId && doWhileContainerIds.has(node.parentId) ? node.parentId : undefined,
+      extent:
+        node.parentId && doWhileContainerIds.has(node.parentId) ? ("parent" as const) : undefined,
       selected: false,
       position: node.position ?? { x: 0, y: 0 },
     }));

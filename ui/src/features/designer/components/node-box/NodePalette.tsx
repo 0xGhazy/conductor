@@ -11,6 +11,7 @@ export type NodeKind =
   | "SCRIPT_ACTION"
   | "WAIT_ACTION"
   | "FOREACH_ACTION"
+  | "DO_WHILE"
   | "TERMINATE"
   | "RESPOND_ACTION"
   | "REGEX"

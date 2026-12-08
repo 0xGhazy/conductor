@@ -30,6 +30,10 @@ import {
   exportForEachActionData,
 } from "@/features/designer/components/actions/foreach";
 import {
+  exportDoWhileActionData,
+  resolveDoWhileMode,
+} from "@/features/designer/components/actions/dowhile/model/doWhileDto";
+import {
   exportRedisActionData,
 } from "@/features/designer/components/actions/redis";
 import {
@@ -217,6 +221,11 @@ export const buildWorkflowTaskFromNode = (node: any): any => {
     case "FOREACH":
       task = exportForEachActionData(node.data, node.id, node.position);
       break;
+    case "DO_WHILE":
+    case "DO_WHILE_ACTION":
+    case "doWhileAction":
+      task = exportDoWhileActionData(node.data, node.id, node.position);
+      break;
     case "REDIS_ACTION":
       task = exportRedisActionData(node.data, node.id, node.position);
       break;
@@ -254,7 +263,53 @@ export const buildNestedWorkflowTasksFromGraph = (nodes: any[] = [], edges: any[
     nextVisited.add(nodeId);
 
     const outgoing = outgoingBySource.get(nodeId) || [];
-    if (node.type === "FOREACH_ACTION" || node.type === "FOREACH") {
+    if (node.type === "DO_WHILE" || node.type === "DO_WHILE_ACTION" || node.type === "doWhileAction") {
+      const innerNodes = nodes.filter((n) => n.parentId === nodeId);
+      let loopBodyTasks: any[] = [];
+      if (innerNodes.length > 0) {
+        const innerIds = new Set(innerNodes.map((n) => n.id));
+        const innerTargets = new Set(
+          edges
+            .filter((e) => innerIds.has(e.source) && innerIds.has(e.target))
+            .map((e) => e.target)
+        );
+        const innerRoots = innerNodes.filter((n) => !innerTargets.has(n.id));
+        const rootsToWalk = innerRoots.length > 0 ? innerRoots : [innerNodes[0]];
+        loopBodyTasks = rootsToWalk.flatMap((root) => buildBranch(root.id, nextVisited));
+      } else {
+        const loopBodyEdges = outgoing.filter(
+          (edge) =>
+            edge.sourceHandle === "loopBody" ||
+            edge.sourceHandle === "loop" ||
+            edge.sourceHandle === "body"
+        );
+        loopBodyTasks = dedupeSequentialTaskEdges(loopBodyEdges).flatMap((edge) =>
+          buildBranch(edge.target, nextVisited)
+        );
+      }
+
+      const nextEdges = outgoing.filter(
+        (edge) =>
+          !edge.sourceHandle ||
+          edge.sourceHandle === "next" ||
+          edge.sourceHandle === "default" ||
+          edge.sourceHandle === "onComplete"
+      );
+      const nextTasks = dedupeSequentialTaskEdges(nextEdges).flatMap((edge) =>
+        buildBranch(edge.target, nextVisited)
+      );
+
+      const compiledTask = {
+        ...task,
+        loopOver: loopBodyTasks.length > 0 ? loopBodyTasks : ((task as any)?.loopOver || []),
+      };
+      return [compiledTask, ...nextTasks];
+    }
+
+    if (
+      node.type === "FOREACH_ACTION" ||
+      node.type === "FOREACH"
+    ) {
       const loopBodyEdges = outgoing.filter(
         (edge) =>
           edge.sourceHandle === "loopBody" ||
@@ -418,6 +473,9 @@ export const resolveWorkflowDtoTaskNodeType = (task: any = {}): string => {
   if (taskType === "TERMINATE" || taskName === "terminate") return "TERMINATE";
   if (taskType === "SWITCH" || taskName === "switch") return "SWITCH_ACTION";
   if (taskType === "WAIT" || taskName === "wait") return "WAIT_ACTION";
+  if (taskType === "DO_WHILE" || taskName === "do_while" || taskName === "dowhile") {
+    return "DO_WHILE";
+  }
   if (
     taskType === "FOREACH" ||
     taskName === "foreach" ||
@@ -453,6 +511,9 @@ export const resolveWorkflowDtoTaskNodeName = (task: any = {}, nodeType: string)
     WAIT_ACTION: "Wait",
     FOREACH_ACTION: "ForEach",
     FOREACH: "ForEach",
+    DO_WHILE: "Do While",
+    DO_WHILE_ACTION: "Do While",
+    doWhileAction: "Do While",
     TERMINATE: "Terminate",
     RESPOND: "Respond",
     RESPOND_ACTION: "Respond",
@@ -636,6 +697,22 @@ export const buildWorkflowDtoTaskConfig = (
     };
   }
 
+  if (nodeType === "DO_WHILE" || nodeType === "DO_WHILE_ACTION") {
+    const items = task.items ?? inputParameters._items ?? "";
+    const loopMode = resolveDoWhileMode({ items: String(items) });
+    const { keepLastN, ...restInputParameters } = inputParameters;
+    return {
+      ...baseConfig,
+      loopMode,
+      evaluatorType: task.evaluatorType || "javascript",
+      loopCondition: task.loopCondition ?? "",
+      items: String(items || ""),
+      keepLastN: keepLastN !== undefined && keepLastN !== null ? keepLastN : "",
+      inputParameters: restInputParameters,
+      loopOver: Array.isArray(task.loopOver) ? task.loopOver : [],
+    };
+  }
+
   if (nodeType === "SCRIPT_ACTION" || nodeType === "JEXL_ACTION") {
     return {
       ...baseConfig,
@@ -675,7 +752,14 @@ export const resolveWorkflowDtoDefaultSourceHandle = (nodeType: string): string 
   if (nodeType === "DATABASE_ACTION") return "query-output";
   if (nodeType === "SCRIPT_ACTION" || nodeType === "JEXL_ACTION") return "scriptResult";
   if (nodeType === "HTTP_ACTION") return "httpResult";
-  if (nodeType === "FOREACH_ACTION" || nodeType === "FOREACH") return "next";
+  if (
+    nodeType === "FOREACH_ACTION" ||
+    nodeType === "FOREACH" ||
+    nodeType === "DO_WHILE" ||
+    nodeType === "DO_WHILE_ACTION"
+  ) {
+    return "next";
+  }
   return null;
 };
 
@@ -888,6 +972,12 @@ export const normalizeWorkflowDtoJsonToTopology = (jsonData: any = {}): any => {
           buildSequenceEdges(loopTasks, nodeId, "loopBody");
         }
 
+        if (nodeType === "DO_WHILE" || nodeType === "DO_WHILE_ACTION") {
+          const loopTasks = Array.isArray(task.loopOver) ? task.loopOver : [];
+          // Inner nodes live inside the DO_WHILE container without an edge from the container itself
+          buildSequenceEdges(loopTasks, "", "");
+        }
+
         previousTask = task;
         previousNodeId = nodeId;
         previousSourceHandle = resolveWorkflowDtoDefaultSourceHandle(nodeType);
@@ -905,21 +995,53 @@ export const normalizeWorkflowDtoJsonToTopology = (jsonData: any = {}): any => {
     outgoingEdgesBySource.get(edge.source)!.push(edge);
   });
 
-  const taskNodes = taskNodeEntries.map(({ task, index, nodeType, nodeId }) => ({
-    id: nodeId,
-    type: nodeType,
-    position: parseWorkflowDtoNodePosition(task, index),
-    data: {
-      kind: nodeType,
-      name: resolveWorkflowDtoTaskNodeName(task, nodeType),
-      config: buildWorkflowDtoTaskConfig(
-        task,
-        nodeType,
-        outgoingEdgesBySource.get(nodeId) || [],
-        taskRefToNodeId
-      ),
-    },
-  }));
+  const parentRefByTaskRef = new Map<string, string>();
+  const indexDoWhileParents = (tasks: any[] = []) => {
+    (Array.isArray(tasks) ? tasks : []).forEach((task) => {
+      const nType = resolveWorkflowDtoTaskNodeType(task);
+      const ref = getWorkflowDtoTaskRef(task);
+      if ((nType === "DO_WHILE" || nType === "DO_WHILE_ACTION") && Array.isArray(task.loopOver)) {
+        task.loopOver.forEach((child: any) => {
+          const childRef = getWorkflowDtoTaskRef(child);
+          if (childRef && ref) {
+            parentRefByTaskRef.set(childRef, ref);
+          }
+        });
+      }
+      if (Array.isArray(task.loopOver)) {
+        indexDoWhileParents(task.loopOver);
+      }
+      if (task.decisionCases && typeof task.decisionCases === "object") {
+        Object.values(task.decisionCases).forEach((branch: any) => indexDoWhileParents(branch));
+      }
+      if (Array.isArray(task.defaultCase)) {
+        indexDoWhileParents(task.defaultCase);
+      }
+    });
+  };
+  indexDoWhileParents(jsonData.tasks);
+
+  const taskNodes = taskNodeEntries.map(({ task, index, nodeType, nodeId }) => {
+    const taskRef = getWorkflowDtoTaskRef(task);
+    const parentRef = parentRefByTaskRef.get(taskRef);
+    const parentNodeId = parentRef ? taskRefToNodeId.get(parentRef) : undefined;
+    return {
+      id: nodeId,
+      type: nodeType,
+      position: parseWorkflowDtoNodePosition(task, index),
+      ...(parentNodeId ? { parentId: parentNodeId, extent: "parent" as const } : {}),
+      data: {
+        kind: nodeType,
+        name: resolveWorkflowDtoTaskNodeName(task, nodeType),
+        config: buildWorkflowDtoTaskConfig(
+          task,
+          nodeType,
+          outgoingEdgesBySource.get(nodeId) || [],
+          taskRefToNodeId
+        ),
+      },
+    };
+  });
 
   const edges =
     workflowDtoEdges.length > 0

@@ -133,9 +133,16 @@ export function validateStructure(context: ValidationContext): WorkflowValidatio
     }
   }
 
+  const doWhileContainerIds = new Set(
+    nodes
+      .filter((n) => n.type === "DO_WHILE" || n.type === "DO_WHILE_ACTION")
+      .map((n) => n.id)
+  );
+
   // 6. Disconnected action nodes (0 incoming AND 0 outgoing edges)
   for (const node of nodes) {
     if (isStartNode(node) || isEndNode(node)) continue;
+    if (node.parentId && doWhileContainerIds.has(node.parentId)) continue;
     const incoming = incomingEdgesMap.get(node.id) || [];
     const outgoing = outgoingEdgesMap.get(node.id) || [];
 
@@ -165,6 +172,14 @@ export function validateStructure(context: ValidationContext): WorkflowValidatio
         if (!reachable.has(edge.target) && nodeMap.has(edge.target)) {
           reachable.add(edge.target);
           queue.push(edge.target);
+        }
+      }
+      if (doWhileContainerIds.has(current)) {
+        for (const child of nodes) {
+          if (child.parentId === current && !reachable.has(child.id)) {
+            reachable.add(child.id);
+            queue.push(child.id);
+          }
         }
       }
     }

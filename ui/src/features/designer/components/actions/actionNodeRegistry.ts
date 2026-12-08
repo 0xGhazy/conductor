@@ -42,6 +42,12 @@ import {
 } from "./validation/model/validationDto";
 
 import { ForEachConfigForm } from "./foreach/ForEachConfigForm";
+import { DoWhileConfigForm } from "./dowhile/DoWhileConfigForm";
+import {
+  buildDoWhileDraftData,
+  exportDoWhileActionData,
+  resolveDoWhileMode,
+} from "./dowhile/model/doWhileDto";
 import {
   buildForEachDraftData,
   exportForEachActionData,
@@ -224,6 +230,38 @@ const ACTION_NODE_BEHAVIORS: Record<string, ActionNodeBehavior> = {
       };
     },
     serializeForJson: exportForEachActionData,
+  },
+  DO_WHILE: {
+    ConfigForm: DoWhileConfigForm,
+    modalWidth: 860,
+    buildInitialDraft: buildDoWhileDraftData,
+    validateDraft: (sourceData) => {
+      const cfg = sourceData?.config ?? {};
+      const mode = resolveDoWhileMode(cfg);
+      const errors: Record<string, string> = {};
+      if (mode === "CONDITION" && !String(cfg.loopCondition ?? "").trim()) {
+        errors.loopCondition = "Loop Condition is required in Condition mode.";
+      }
+      if (mode === "LIST" && !String(cfg.items ?? "").trim()) {
+        errors.items = "Items Expression is required in List Iteration mode.";
+      }
+      return errors;
+    },
+    transformBeforeSave: (sourceData) => {
+      const cfg = sourceData?.config ?? {};
+      const trimmedName = String(cfg.name ?? cfg.referenceName ?? "").trim();
+      return {
+        ...sourceData,
+        config: {
+          ...cfg,
+          name: trimmedName,
+          referenceName: trimmedName,
+          reference: trimmedName,
+          taskReferenceName: trimmedName,
+        },
+      };
+    },
+    serializeForJson: exportDoWhileActionData,
   },
   SWITCH_ACTION: {
     ConfigForm: SwitchConfigForm,

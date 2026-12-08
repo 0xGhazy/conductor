@@ -128,6 +128,13 @@ export const NODE_TOOLBOX_ITEMS: NodeToolboxItem[] = [
     description: "Execute loop iterations in parallel",
   },
   {
+    type: "DO_WHILE",
+    label: "Do While",
+    icon: <Repeat size={18} />,
+    category: "Logic",
+    description: "Repeat steps sequentially while a condition is true or over a list",
+  },
+  {
     type: "TERMINATE",
     label: "Terminate",
     icon: <Power size={18} />,
@@ -211,14 +218,6 @@ export const NODE_TOOLBOX_ITEMS: NodeToolboxItem[] = [
     icon: <GitMerge size={18} />,
     category: "Future work (coming soon)",
     description: "for conccurent tasks execution.",
-    disabled: true,
-  },
-  {
-    type: "FUTURE_DO_WHILE",
-    label: "Do While",
-    icon: <Repeat size={18} />,
-    category: "Future work (coming soon)",
-    description: "Repeat steps while a condition remains true",
     disabled: true,
   },
   {
@@ -466,6 +465,30 @@ export const buildNodeDataForKind = (
           errorStrategy: "FAIL_FAST",
           maxIterations: 1000,
           preserveOrder: true,
+          loopOver: [],
+        },
+      },
+    };
+  }
+
+  if (normalizedKind === "DO_WHILE" || normalizedKind === "DO_WHILE_ACTION" || normalizedKind === "DOWHILEACTION") {
+    const refName = `do_while_${randomRefSuffix}`;
+    return {
+      type: "DO_WHILE",
+      data: {
+        kind: "DO_WHILE",
+        name: "Do While",
+        config: {
+          name: refName,
+          referenceName: refName,
+          reference: refName,
+          taskReferenceName: refName,
+          loopMode: "CONDITION",
+          evaluatorType: "javascript",
+          loopCondition: `if ($.${refName}['iteration'] < 3) { true; } else { false; }`,
+          items: "",
+          keepLastN: "",
+          inputParameters: {},
           loopOver: [],
         },
       },
