@@ -49,8 +49,9 @@ public class RedisLockConfiguration {
             throw new RuntimeException(message, ie);
         }
         String redisServerAddress = properties.getServerAddress();
-        String redisServerUsername = properties.getServerUsername();
-        String redisServerPassword = properties.getServerPassword();
+        String redisServerPassword = blankToNull(properties.getServerPassword());
+        String redisServerUsername =
+                redisServerPassword != null ? blankToNull(properties.getServerUsername()) : null;
         String masterName = properties.getServerMasterName();
 
         Config redisConfig = new Config();
@@ -109,5 +110,9 @@ public class RedisLockConfiguration {
     @Bean
     public Lock provideLock(Redisson redisson, RedisLockProperties properties) {
         return new RedisLock(redisson, properties);
+    }
+
+    private static String blankToNull(String value) {
+        return (value == null || value.isBlank()) ? null : value;
     }
 }

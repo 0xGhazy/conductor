@@ -91,9 +91,10 @@ public class RedisStandaloneConfiguration extends RedisConfiguration {
                         .database(redisProperties.getDatabase())
                         .ssl(redisProperties.isSsl());
 
-        if (isNotBlank(redisProperties.getUser())) {
-            builder.user(redisProperties.getUser()).password(host.getPassword());
-        } else if (host.getPassword() != null) {
+        if (host.getPassword() != null) {
+            if (isNotBlank(redisProperties.getUser())) {
+                builder.user(redisProperties.getUser());
+            }
             builder.password(host.getPassword());
         }
 

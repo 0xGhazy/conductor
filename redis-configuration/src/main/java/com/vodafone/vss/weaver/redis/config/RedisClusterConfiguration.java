@@ -108,7 +108,7 @@ public class RedisClusterConfiguration extends RedisConfiguration {
                 log.error("Failed to init naive ssl context", e);
             }
         }
-        if (isNotBlank(properties.getUser())) {
+        if (password != null && isNotBlank(properties.getUser())) {
             configBuilder.user(properties.getUser());
         }
 

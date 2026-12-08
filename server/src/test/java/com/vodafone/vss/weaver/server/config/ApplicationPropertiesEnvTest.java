@@ -35,6 +35,31 @@ public class ApplicationPropertiesEnvTest {
         }
     }
 
+    @Test
+    public void testRedisPropertiesInterpolatedFromWeaverEnv() {
+        try (ConfigurableApplicationContext ctx =
+                new SpringApplicationBuilder(TestConfig.class)
+                        .properties("spring.main.web-application-type=none")
+                        .run(
+                                "--WEAVER_REDIS_HOST=localhost",
+                                "--WEAVER_REDIS_PORT=6380",
+                                "--WEAVER_REDIS_RACK=us-west-2a",
+                                "--WEAVER_REDIS_USERNAME=weaver-user",
+                                "--WEAVER_REDIS_PASSWORD=secret-pass",
+                                "--WEAVER_REDIS_SSL_ENABLED=true")) {
+            Environment env = ctx.getEnvironment();
+            assertEquals(
+                    "localhost:6380:us-west-2a:secret-pass",
+                    env.getProperty("weaver.redis.hosts"));
+            assertEquals("weaver-user", env.getProperty("weaver.redis.user"));
+            assertEquals("true", env.getProperty("weaver.redis.ssl"));
+            assertEquals(
+                    "redis://localhost:6380", env.getProperty("weaver.redis-lock.serverAddress"));
+            assertEquals("weaver-user", env.getProperty("weaver.redis-lock.serverUsername"));
+            assertEquals("secret-pass", env.getProperty("weaver.redis-lock.serverPassword"));
+        }
+    }
+
     @org.springframework.context.annotation.Configuration
     static class TestConfig {}
 }

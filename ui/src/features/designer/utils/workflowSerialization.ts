@@ -552,11 +552,20 @@ export const buildWorkflowDtoTaskConfig = (
   };
 
   if (nodeType === "TERMINATE") {
+    const messageCode = String(inputParameters.messageCode ?? "").trim();
     return {
       ...baseConfig,
       status: inputParameters.terminationStatus || "COMPLETED",
       output: inputParameters.workflowOutput ?? {},
-      reason: inputParameters.terminationReason || "Workflow terminated",
+      reason:
+        inputParameters.terminationReason !== undefined
+          ? inputParameters.terminationReason
+          : messageCode
+            ? ""
+            : "Workflow terminated",
+      messageCode,
+      languageCode: String(inputParameters.languageCode ?? "").trim(),
+      variables: inputParameters.variables ?? {},
     };
   }
 

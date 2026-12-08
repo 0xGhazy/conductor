@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import { WeaverSelectField, WeaverTextField } from "@/components/common/fields";
 import { WeaverCodeEditor, toWeaverSuggestions } from "@/components/common/editors";
+import { TranslationFields } from "@/features/designer/components/actions/TranslationFields";
 import {
   TERMINATION_STATUSES,
 } from "@/features/designer/components/actions/terminate/model/terminateDto";
@@ -13,6 +14,9 @@ export interface TerminateConfigFormProps {
   onChange?: (patch: Partial<TerminateNodeData>) => void;
   validationErrors?: Record<string, string>;
   parameterOptions?: Array<string | { value?: string; label?: string; id?: string }>;
+  workflowName?: string;
+  workflowVersion?: number | string;
+  onOpenTranslationsModal?: () => void;
 }
 
 type InputChangeValue = string | number | { target: { value?: string | number } };
@@ -20,11 +24,19 @@ type InputChangeValue = string | number | { target: { value?: string | number } 
 const hasInputTarget = (value: InputChangeValue): value is { target: { value?: string | number } } =>
   typeof value === "object" && value !== null && "target" in value;
 
+const formatJsonDraft = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  return JSON.stringify(value ?? {}, null, 2);
+};
+
 export function TerminateConfigForm({
   data,
   onChange,
   validationErrors = {},
   parameterOptions = [],
+  workflowName = "",
+  workflowVersion = 1,
+  onOpenTranslationsModal,
 }: TerminateConfigFormProps) {
   const cfg = data?.config ?? {
     status: "COMPLETED",
@@ -32,10 +44,18 @@ export function TerminateConfigForm({
     output: {},
   };
 
-  const [outputText, setOutputText] = useState(() => {
-    if (typeof cfg.output === "string") return cfg.output;
-    return JSON.stringify(cfg.output ?? {}, null, 2);
-  });
+  const [outputText, setOutputText] = useState(() => formatJsonDraft(cfg.output));
+  const [variablesText, setVariablesText] = useState(() => formatJsonDraft(cfg.variables));
+
+  useEffect(() => {
+    const formatted = formatJsonDraft(cfg.output);
+    setOutputText((prev) => (prev === formatted ? prev : formatted));
+  }, [cfg.output]);
+
+  useEffect(() => {
+    const formatted = formatJsonDraft(cfg.variables);
+    setVariablesText((prev) => (prev === formatted ? prev : formatted));
+  }, [cfg.variables]);
 
   const completionOptions = useMemo(() => {
     if (!Array.isArray(parameterOptions)) return [];
@@ -71,6 +91,16 @@ export function TerminateConfigForm({
   };
 
   const showReason = cfg.status === "FAILED" || cfg.status === "TERMINATED";
+  const hasMessageCode = Boolean(String(cfg.messageCode ?? "").trim());
+  const hasVariables =
+    typeof cfg.variables === "string"
+      ? cfg.variables.trim().length > 0 && cfg.variables.trim() !== "{}"
+      : Boolean(
+          cfg.variables &&
+            typeof cfg.variables === "object" &&
+            !Array.isArray(cfg.variables) &&
+            Object.keys(cfg.variables).length > 0
+        );
 
   return (
     <Box className="database-config-grid">
@@ -100,10 +130,64 @@ export function TerminateConfigForm({
             className=""
             label="Reason"
             value={cfg?.reason ?? ""}
-            placeholder="Workflow termination"
+            placeholder={hasMessageCode ? "Leave blank to use translated message" : "Workflow termination"}
             onChange={updateConfigField("reason")}
             disabled={false}
-            helperText=""
+            helperText={
+              hasMessageCode
+                ? "Optional when Message Code is set; translated message is used if blank."
+                : ""
+            }
+          />
+        </Box>
+      ) : null}
+
+      <TranslationFields
+        messageCode={cfg.messageCode ?? ""}
+        languageCode={cfg.languageCode ?? ""}
+        onMessageCodeChange={(value) => {
+          const patch: TerminateActionConfig = { messageCode: value };
+          if (value.trim() && cfg.reason === "Workflow terminated") {
+            patch.reason = "";
+          }
+          updateConfig(patch);
+        }}
+        onLanguageCodeChange={(value) => updateConfig({ languageCode: value })}
+        messageCodeHelperText={
+          hasMessageCode
+            ? "Adds responseCode, languageCode, and message to workflow output."
+            : "Optional — pick or enter a translation code for localized output."
+        }
+        languageHelperText="Optional; falls back to workflow _language, then defaultLanguage."
+        parameterOptions={parameterOptions}
+        workflowName={workflowName}
+        workflowVersion={workflowVersion}
+        onOpenTranslationsModal={onOpenTranslationsModal}
+        menuId="terminate-message-code-menu"
+      />
+
+      {hasMessageCode || hasVariables ? (
+        <Box sx={{ gridColumn: { xs: "1", md: "1 / span 2" } }}>
+          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            Translation Variables (JSON)
+          </Typography>
+          <WeaverCodeEditor
+            className="terminate-variables-json-editor"
+            language="json"
+            value={variablesText}
+            suggestions={toWeaverSuggestions(completionOptions)}
+            height="140px"
+            onChange={(nextValue) => {
+              const safeValue = nextValue ?? "";
+              setVariablesText(safeValue);
+              try {
+                const parsed = JSON.parse(safeValue);
+                updateConfig({ variables: parsed });
+              } catch {
+                updateConfig({ variables: safeValue });
+              }
+            }}
+            options={{ lineNumbers: "on" }}
           />
         </Box>
       ) : null}

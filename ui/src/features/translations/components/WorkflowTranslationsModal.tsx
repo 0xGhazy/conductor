@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Box from "@mui/material/Box";
 import Modal from "@mui/material/Modal";
 import Fade from "@mui/material/Fade";
@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { WeaverTextField } from "@/components/common/fields";
 import { WeaverButton } from "@/components/common/buttons";
+import { WeaverConfirmDialog } from "@/components/common/dialogs";
 import { useWeaverNotification } from "@/components/common/notifications";
 import { translationApi } from "@/features/translations/services/translationApi";
 import type {
@@ -44,6 +45,27 @@ export interface WorkflowTranslationsModalProps {
   workflowVersion: number | string;
 }
 
+interface FormSnapshot {
+  selectedId: string | null;
+  messageCode: string;
+  translations: Record<string, string>;
+}
+
+function normalizeTranslationsMap(
+  translations: Record<string, string>,
+  languages: string[]
+): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  const keys = new Set([...languages, ...Object.keys(translations)]);
+  Array.from(keys)
+    .filter((k) => k && k.toLowerCase() !== "default")
+    .sort()
+    .forEach((key) => {
+      normalized[key] = translations[key] ?? "";
+    });
+  return normalized;
+}
+
 export function WorkflowTranslationsModal({
   open,
   onClose,
@@ -57,6 +79,7 @@ export function WorkflowTranslationsModal({
   const invalidateTranslationLists = () => {
     void queryClient?.invalidateQueries({ queryKey: translationKeys.all });
   };
+
   const [translations, setTranslations] = useState<WorkflowTranslation[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -65,8 +88,24 @@ export function WorkflowTranslationsModal({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messageCode, setMessageCode] = useState("");
   const [formTranslations, setFormTranslations] = useState<Record<string, string>>({});
+  const [snapshot, setSnapshot] = useState<FormSnapshot>({
+    selectedId: null,
+    messageCode: "",
+    translations: {},
+  });
   const [saving, setSaving] = useState(false);
   const [copiedExpression, setCopiedExpression] = useState(false);
+  const [codeError, setCodeError] = useState<string | undefined>(undefined);
+  const [defaultTextError, setDefaultTextError] = useState<string | undefined>(undefined);
+
+  // Confirmation dialogs (delete & discard unsaved changes)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; code: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<{
+    action: () => void;
+  } | null>(null);
+
+  const copyTimerRef = useRef<number | null>(null);
 
   // Select only the slices this modal needs (not the whole store / nodes array),
   // so node drags and unrelated designer updates don't re-render the modal.
@@ -90,6 +129,14 @@ export function WorkflowTranslationsModal({
   const [loadingLanguages, setLoadingLanguages] = useState(false);
 
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     if (!open) return;
     let active = true;
     const fetchLangs = async () => {
@@ -105,7 +152,7 @@ export function WorkflowTranslationsModal({
         if (active) setLoadingLanguages(false);
       }
     };
-    fetchLangs();
+    void fetchLangs();
     return () => {
       active = false;
     };
@@ -137,10 +184,10 @@ export function WorkflowTranslationsModal({
       }
       return supported[0];
     }
-    return current || "";
+    return current || "en";
   }, [workflowLanguage, workflowSupportedLanguages]);
 
-  // Ensure default language is selected and filled when supported languages exist
+  // Ensure default language is selected and synced to the Start node when supported languages exist
   useEffect(() => {
     if (!open) return;
     const supported = (workflowSupportedLanguages || []).map((l) =>
@@ -228,19 +275,25 @@ export function WorkflowTranslationsModal({
     );
   };
 
-  // Currently selected translation item
   const selectedTranslation = useMemo(() => {
     if (!selectedId) return null;
     return translations.find((t) => t.id === selectedId) || null;
   }, [selectedId, translations]);
 
-  // List of active languages for the form
-  const effectiveSupported = useMemo(() => {
+  const activeWorkflowLanguages = useMemo(() => {
     const list =
       workflowSupportedLanguages && workflowSupportedLanguages.length > 0
         ? workflowSupportedLanguages
         : [];
     const set = new Set(list.map((l) => l.trim().toLowerCase()).filter(Boolean));
+    if (set.size === 0) {
+      set.add("en");
+    }
+    return Array.from(set);
+  }, [workflowSupportedLanguages]);
+
+  const effectiveSupported = useMemo(() => {
+    const set = new Set(activeWorkflowLanguages);
     if (selectedTranslation?.translations) {
       Object.keys(selectedTranslation.translations).forEach((k) => {
         if (k && k.toLowerCase() !== "default") {
@@ -248,103 +301,151 @@ export function WorkflowTranslationsModal({
         }
       });
     }
-    if (set.size === 0) {
-      set.add("en");
-    }
     return Array.from(set);
-  }, [workflowSupportedLanguages, selectedTranslation]);
+  }, [activeWorkflowLanguages, selectedTranslation]);
 
-  const loadTranslations = async (preferredSelectId?: string) => {
-    if (!workflowName) return;
-    setLoading(true);
-    try {
-      const page = await translationApi.list({
-        page: 0,
-        size: 100,
-        workflowName,
-        workflowVersion: Number(workflowVersion) || 1,
-      });
-      const items = page.content || [];
-      setTranslations(items);
-
-      if (items.length > 0) {
-        let targetItem: WorkflowTranslation | undefined;
-        if (preferredSelectId) {
-          targetItem = items.find(
-            (t) => t.id === preferredSelectId || t.messageCode === preferredSelectId
-          );
-        }
-        if (!targetItem && selectedId) {
-          targetItem = items.find((t) => t.id === selectedId);
-        }
-        if (!targetItem && selectedId === null && !preferredSelectId) {
-          // Keep in add mode if user specifically initiated it
-        } else if (targetItem) {
-          handleSelectTranslation(targetItem);
-        } else if (!selectedId && items.length > 0) {
-          handleSelectTranslation(items[0]);
-        }
-      } else {
-        handleStartCreate();
+  const applySelection = useCallback(
+    (item: WorkflowTranslation) => {
+      const raw = { ...(item.translations || {}) };
+      if (raw.default && !raw[effectiveDefaultLanguage]) {
+        raw[effectiveDefaultLanguage] = raw.default;
       }
-    } catch {
-      showError("Failed to load workflow translations");
-    } finally {
-      setLoading(false);
+      delete raw.default;
+
+      const next: Record<string, string> = {};
+      activeWorkflowLanguages.forEach((lang) => {
+        next[lang] = raw[lang] || "";
+      });
+      Object.keys(raw).forEach((k) => {
+        if (k && k !== "default" && next[k] === undefined) {
+          next[k] = raw[k] || "";
+        }
+      });
+
+      setSelectedId(item.id);
+      setMessageCode(item.messageCode);
+      setFormTranslations(next);
+      setSnapshot({
+        selectedId: item.id,
+        messageCode: item.messageCode,
+        translations: next,
+      });
+      setCodeError(undefined);
+      setDefaultTextError(undefined);
+      setCopiedExpression(false);
+    },
+    [activeWorkflowLanguages, effectiveDefaultLanguage]
+  );
+
+  const applyCreateMode = useCallback(() => {
+    const next: Record<string, string> = {};
+    activeWorkflowLanguages.forEach((lang) => {
+      next[lang] = "";
+    });
+    setSelectedId(null);
+    setMessageCode("");
+    setFormTranslations(next);
+    setSnapshot({
+      selectedId: null,
+      messageCode: "",
+      translations: next,
+    });
+    setCodeError(undefined);
+    setDefaultTextError(undefined);
+    setCopiedExpression(false);
+  }, [activeWorkflowLanguages]);
+
+  const isDirty = useMemo(() => {
+    if (messageCode !== snapshot.messageCode) return true;
+    const currentNorm = normalizeTranslationsMap(formTranslations, effectiveSupported);
+    const snapshotNorm = normalizeTranslationsMap(snapshot.translations, effectiveSupported);
+    const allKeys = new Set([...Object.keys(currentNorm), ...Object.keys(snapshotNorm)]);
+    for (const key of allKeys) {
+      if ((currentNorm[key] ?? "") !== (snapshotNorm[key] ?? "")) {
+        return true;
+      }
     }
-  };
+    return false;
+  }, [messageCode, formTranslations, snapshot, effectiveSupported]);
+
+  const runGuarded = useCallback(
+    (action: () => void) => {
+      if (saving || deleting) return;
+      if (isDirty) {
+        setPendingDiscardAction({ action });
+        return;
+      }
+      action();
+    },
+    [isDirty, saving, deleting]
+  );
+
+  const loadTranslations = useCallback(
+    async (preferredSelectId?: string) => {
+      if (!workflowName) return;
+      setLoading(true);
+      try {
+        const page = await translationApi.list({
+          page: 0,
+          size: 100,
+          workflowName,
+          workflowVersion: Number(workflowVersion) || 1,
+        });
+        const items = page.content || [];
+        setTranslations(items);
+
+        if (items.length > 0) {
+          let targetItem: WorkflowTranslation | undefined;
+          if (preferredSelectId) {
+            targetItem = items.find(
+              (t) => t.id === preferredSelectId || t.messageCode === preferredSelectId
+            );
+          }
+          if (!targetItem && selectedId) {
+            targetItem = items.find((t) => t.id === selectedId);
+          }
+          if (targetItem) {
+            applySelection(targetItem);
+          } else if (selectedId === null && !preferredSelectId) {
+            applySelection(items[0]);
+          } else {
+            applyCreateMode();
+          }
+        } else {
+          applyCreateMode();
+        }
+      } catch {
+        showError("Failed to load workflow translations");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [workflowName, workflowVersion, selectedId, applySelection, applyCreateMode, showError]
+  );
 
   useEffect(() => {
-    if (open && workflowName) {
-      loadTranslations();
+    if (open) {
+      setSearchQuery("");
+      setPendingDiscardAction(null);
+      setDeleteTarget(null);
+      if (workflowName) {
+        void loadTranslations();
+      } else {
+        setTranslations([]);
+        applyCreateMode();
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, workflowName, workflowVersion]);
-
-  const handleSelectTranslation = (item: WorkflowTranslation) => {
-    setSelectedId(item.id);
-    setMessageCode(item.messageCode);
-    const raw = { ...(item.translations || {}) };
-    if (raw.default && !raw[effectiveDefaultLanguage]) {
-      raw[effectiveDefaultLanguage] = raw.default;
-    }
-    delete raw.default;
-
-    const next: Record<string, string> = {};
-    const supported =
-      workflowSupportedLanguages && workflowSupportedLanguages.length > 0
-        ? workflowSupportedLanguages
-        : ["en"];
-    supported.forEach((lang) => {
-      next[lang] = raw[lang] || "";
-    });
-    Object.keys(raw).forEach((k) => {
-      if (k && k !== "default" && next[k] === undefined) {
-        next[k] = raw[k] || "";
-      }
-    });
-    setFormTranslations(next);
-  };
-
-  const handleStartCreate = () => {
-    setSelectedId(null);
-    setMessageCode("");
-    const next: Record<string, string> = {};
-    const supported =
-      workflowSupportedLanguages && workflowSupportedLanguages.length > 0
-        ? workflowSupportedLanguages
-        : ["en"];
-    supported.forEach((lang) => {
-      next[lang] = "";
-    });
-    setFormTranslations(next);
-  };
 
   const handleTranslationTextChange = (lang: string, value: string) => {
     setFormTranslations((prev) => ({
       ...prev,
       [lang]: value,
     }));
+    if (lang.toLowerCase() === effectiveDefaultLanguage.toLowerCase() && value.trim()) {
+      setDefaultTextError(undefined);
+    }
   };
 
   const handleSaveTranslation = async () => {
@@ -353,15 +454,25 @@ export function WorkflowTranslationsModal({
       return;
     }
     const trimmedCode = messageCode.trim();
+    let hasValidationError = false;
     if (!trimmedCode) {
-      showError("Message code is required");
-      return;
+      setCodeError("Message code is required");
+      hasValidationError = true;
+    } else {
+      setCodeError(undefined);
     }
+
     const defaultText = (formTranslations[effectiveDefaultLanguage] || "").trim();
     if (!defaultText) {
-      showError(
-        `Default language (${effectiveDefaultLanguage.toUpperCase()}) translation is required and cannot be empty`
+      setDefaultTextError(
+        `Default language (${effectiveDefaultLanguage.toUpperCase()}) translation is required`
       );
+      hasValidationError = true;
+    } else {
+      setDefaultTextError(undefined);
+    }
+
+    if (hasValidationError) {
       return;
     }
 
@@ -405,31 +516,48 @@ export function WorkflowTranslationsModal({
     }
   };
 
-  const handleDeleteTranslation = async (id: string, code: string) => {
-    if (!window.confirm(`Are you sure you want to delete translation code '${code}'?`)) {
-      return;
-    }
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await translationApi.delete(id);
+      await translationApi.delete(deleteTarget.id);
       invalidateTranslationLists();
-      showSuccess(`Deleted translation '${code}'`);
-      if (selectedId === id) {
-        handleStartCreate();
+      showSuccess(`Deleted translation '${deleteTarget.code}'`);
+      const wasSelected = selectedId === deleteTarget.id;
+      setDeleteTarget(null);
+      if (wasSelected) {
+        applyCreateMode();
       }
-      loadTranslations();
+      await loadTranslations();
     } catch {
       showError("Failed to delete translation");
+    } finally {
+      setDeleting(false);
     }
+  };
+
+  const handleResetForm = () => {
+    if (selectedId) {
+      setMessageCode(snapshot.messageCode);
+      setFormTranslations({ ...snapshot.translations });
+    } else {
+      applyCreateMode();
+    }
+    setCodeError(undefined);
+    setDefaultTextError(undefined);
   };
 
   const handleCopyExpression = (code: string) => {
-    if (!code) return;
-    navigator.clipboard.writeText(`\${workflow.translations.${code}}`);
+    const trimmed = code.trim();
+    if (!trimmed) return;
+    void navigator.clipboard.writeText(`\${workflow.translations.${trimmed}}`);
     setCopiedExpression(true);
-    setTimeout(() => setCopiedExpression(false), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => setCopiedExpression(false), 1800);
   };
 
-  // Filtered translations for the left list
   const filteredTranslations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return translations.filter((t) => {
@@ -440,322 +568,422 @@ export function WorkflowTranslationsModal({
     });
   }, [translations, searchQuery]);
 
+  const filledCount = useMemo(() => {
+    return effectiveSupported.filter((lang) => (formTranslations[lang] || "").trim().length > 0)
+      .length;
+  }, [effectiveSupported, formTranslations]);
+
+  const handleRequestClose = () => {
+    runGuarded(onClose);
+  };
+
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      closeAfterTransition
-      slots={{ backdrop: Backdrop }}
-      slotProps={{ backdrop: { timeout: 300 } }}
-    >
-      <Fade in={open}>
-        <Box
-          sx={{
-            position: "absolute",
-            top: "50%",
-            left: "50%",
-            transform: "translate(-50%, -50%)",
-            width: "min(1760px, 98vw)",
-            maxWidth: "98vw",
-            height: "88vh",
-            maxHeight: "920px",
-            bgcolor: "#161b22",
-            borderRadius: "12px",
-            boxShadow: "0 24px 50px -12px rgba(0, 0, 0, 0.5), 0 0 0 1px #30363d",
-            p: 0,
-            overflow: "hidden",
-            outline: "none",
-          }}
-          className={styles.modalContent}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {/* Modal Header */}
-          <div className={styles.modalHeader}>
-            <div className={styles.headerTitleGroup}>
-              <div className={styles.titleRow}>
-                <Languages size={22} color="var(--color-accent-fg)" />
-                <span className={styles.titleText}>Workflow Translations</span>
-                <span className={styles.workflowBadge}>
-                  <Layers size={12} />
-                  {workflowName} · v{workflowVersion}
+    <>
+      <Modal
+        open={open}
+        onClose={handleRequestClose}
+        closeAfterTransition
+        slots={{ backdrop: Backdrop }}
+        slotProps={{ backdrop: { timeout: 200 } }}
+        aria-labelledby="workflow-translations-modal-title"
+      >
+        <Fade in={open}>
+          <Box
+            className={styles.modalContent}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className={styles.modalHeader}>
+              <div className={styles.headerTitleGroup}>
+                <div className={styles.titleRow}>
+                  <Languages size={18} className={styles.headerIcon} aria-hidden="true" />
+                  <h2 id="workflow-translations-modal-title" className={styles.titleText}>
+                    Workflow Translations
+                  </h2>
+                  <span className={styles.workflowBadge}>
+                    <Layers size={12} aria-hidden="true" />
+                    {workflowName || "untitled"} · v{workflowVersion}
+                  </span>
+                </div>
+                <span className={styles.headerSubtitle}>
+                  Manage multilingual message codes and template expressions for this workflow
                 </span>
               </div>
-              <span className={styles.headerSubtitle}>
-                Manage multilingual responses & dynamic message templates for this workflow
-              </span>
+
+              <div className={styles.headerActions}>
+                <Tooltip title="Refresh translations">
+                  <span>
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      onClick={() => runGuarded(() => void loadTranslations())}
+                      disabled={loading || saving}
+                      aria-label="Refresh translations"
+                    >
+                      <RefreshCw size={16} className={loading ? "spin-animation" : ""} />
+                    </button>
+                  </span>
+                </Tooltip>
+                <Tooltip title="Close">
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    onClick={handleRequestClose}
+                    aria-label="Close dialog"
+                  >
+                    <X size={18} />
+                  </button>
+                </Tooltip>
+              </div>
             </div>
 
-            <div className={styles.headerActions}>
-              <Tooltip title="Refresh translations">
-                <button
-                  className={styles.actionBtn}
-                  onClick={() => loadTranslations()}
-                  disabled={loading}
-                  aria-label="Refresh translations"
+            {/* Languages Configuration Bar */}
+            <div className={styles.configBar}>
+              <div className={styles.configFieldSupported}>
+                <Autocomplete
+                  multiple
+                  id="workflow-translations-supported-languages"
+                  options={languageOptions}
+                  getOptionLabel={(code) => {
+                    const match = availableLanguages.find(
+                      (l) => l.code.toLowerCase() === String(code).toLowerCase()
+                    );
+                    return match
+                      ? `${match.name} (${match.code.toUpperCase()})`
+                      : String(code).toUpperCase();
+                  }}
+                  value={workflowSupportedLanguages || []}
+                  onChange={(_, newValues) => handleSupportedLanguagesChange(newValues)}
+                  loading={loadingLanguages}
+                  disableCloseOnSelect
+                  renderOption={(props, option, { selected }) => {
+                    const match = availableLanguages.find(
+                      (l) => l.code.toLowerCase() === String(option).toLowerCase()
+                    );
+                    return (
+                      <li {...props} key={option}>
+                        <Checkbox size="small" style={{ marginRight: 8 }} checked={selected} />
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {match ? match.name : option} ({String(option).toUpperCase()})
+                        </Typography>
+                      </li>
+                    );
+                  }}
+                  renderTags={(tagValue, getTagProps) =>
+                    tagValue.map((code, index) => {
+                      const match = availableLanguages.find(
+                        (l) => l.code.toLowerCase() === String(code).toLowerCase()
+                      );
+                      return (
+                        <Chip
+                          label={
+                            match
+                              ? `${match.name} (${match.code.toUpperCase()})`
+                              : String(code).toUpperCase()
+                          }
+                          size="small"
+                          {...getTagProps({ index })}
+                          key={code}
+                          sx={{
+                            fontWeight: 500,
+                            fontSize: "12px",
+                            backgroundColor: "var(--color-surface-soft)",
+                            color: "var(--color-fg-default)",
+                            border: "1px solid var(--color-border-default)",
+                            "& .MuiChip-deleteIcon": {
+                              color: "var(--color-fg-muted)",
+                              "&:hover": {
+                                color: "var(--color-fg-default)",
+                              },
+                            },
+                          }}
+                        />
+                      );
+                    })
+                  }
+                  renderInput={(params) => (
+                    <MuiTextField
+                      {...params}
+                      label="Supported Languages"
+                      placeholder={
+                        (workflowSupportedLanguages?.length || 0) === 0
+                          ? "Select supported languages..."
+                          : ""
+                      }
+                      size="small"
+                      fullWidth
+                    />
+                  )}
+                  size="small"
+                  sx={{ width: "100%" }}
+                />
+              </div>
+
+              <div className={styles.configFieldDefault}>
+                <MuiTextField
+                  select
+                  id="workflow-translations-default-language"
+                  label="Default Language *"
+                  size="small"
+                  value={(workflowSupportedLanguages || []).length > 0 ? effectiveDefaultLanguage : ""}
+                  onChange={(e) => handleDefaultLanguageChange(e.target.value)}
+                  disabled={(workflowSupportedLanguages || []).length === 0}
+                  fullWidth
+                  error={(workflowSupportedLanguages || []).length > 0 && !effectiveDefaultLanguage}
+                  helperText={
+                    (workflowSupportedLanguages || []).length === 0
+                      ? "Select supported languages first"
+                      : undefined
+                  }
                 >
-                  <RefreshCw size={16} className={loading ? "spin-animation" : ""} />
-                </button>
-              </Tooltip>
-              <button
-                className={styles.closeBtn}
-                onClick={onClose}
-                aria-label="Close dialog"
-              >
-                <X size={18} />
-              </button>
-            </div>
-          </div>
-
-          {/* Languages Configuration (Supported Languages & Default Language) */}
-          <div className={styles.configBar}>
-            <div className={styles.configFieldSupported}>
-              <Autocomplete
-                multiple
-                id="workflow-translations-supported-languages"
-                options={languageOptions}
-                getOptionLabel={(code) => {
-                  const match = availableLanguages.find(
-                    (l) => l.code.toLowerCase() === String(code).toLowerCase()
-                  );
-                  return match
-                    ? `${match.name} (${match.code.toUpperCase()})`
-                    : String(code).toUpperCase();
-                }}
-                value={workflowSupportedLanguages || []}
-                onChange={(_, newValues) => handleSupportedLanguagesChange(newValues)}
-                loading={loadingLanguages}
-                disableCloseOnSelect
-                renderOption={(props, option, { selected }) => {
-                  const match = availableLanguages.find(
-                    (l) => l.code.toLowerCase() === String(option).toLowerCase()
-                  );
-                  return (
-                    <li {...props} key={option}>
-                      <Checkbox size="small" style={{ marginRight: 8 }} checked={selected} />
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                        {match ? match.name : option} ({String(option).toUpperCase()})
-                      </Typography>
-                    </li>
-                  );
-                }}
-                renderTags={(tagValue, getTagProps) =>
-                  tagValue.map((code, index) => {
+                  {(workflowSupportedLanguages || []).map((code) => {
                     const match = availableLanguages.find(
                       (l) => l.code.toLowerCase() === String(code).toLowerCase()
                     );
                     return (
-                      <Chip
-                        label={
-                          match
-                            ? `${match.name} (${match.code.toUpperCase()})`
-                            : String(code).toUpperCase()
-                        }
-                        size="small"
-                        {...getTagProps({ index })}
-                        key={code}
-                        sx={{
-                          fontWeight: 500,
-                          fontSize: "0.76rem",
-                          backgroundColor: "rgba(255, 255, 255, 0.08)",
-                          color: "var(--color-fg-default, #f0f6fc)",
-                          border: "1px solid var(--color-border-default, #30363d)",
-                          "& .MuiChip-deleteIcon": {
-                            color: "var(--color-fg-muted, #8b949e)",
-                            "&:hover": {
-                              color: "var(--color-fg-default, #f0f6fc)",
-                            },
-                          },
-                        }}
-                      />
+                      <MenuItem key={code} value={code.toLowerCase()}>
+                        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                          {match ? match.name : code} ({code.toUpperCase()})
+                        </Typography>
+                      </MenuItem>
                     );
-                  })
-                }
-                renderInput={(params) => (
-                  <MuiTextField
-                    {...params}
-                    label="Supported Languages"
-                    placeholder={
-                      (workflowSupportedLanguages?.length || 0) === 0
-                        ? "Select supported languages..."
-                        : ""
-                    }
+                  })}
+                </MuiTextField>
+              </div>
+            </div>
+
+            {/* Master-Detail Split */}
+            <div className={styles.splitLayout}>
+              {/* Left Pane: Message Codes List */}
+              <div className={styles.listPane}>
+                <div className={styles.listPaneHeader}>
+                  <div className={styles.listTitleGroup}>
+                    <span className={styles.listTitle}>Message Codes</span>
+                    <span className={styles.countBadge}>{translations.length}</span>
+                  </div>
+                  <WeaverButton
+                    variant="contained"
+                    color="primary"
                     size="small"
-                    fullWidth
-                  />
-                )}
-                size="small"
-                sx={{ width: "100%" }}
-              />
-            </div>
-
-            <div className={styles.configFieldDefault}>
-              <MuiTextField
-                select
-                id="workflow-translations-default-language"
-                label="Default Language *"
-                size="small"
-                value={effectiveDefaultLanguage}
-                onChange={(e) => handleDefaultLanguageChange(e.target.value)}
-                disabled={(workflowSupportedLanguages || []).length === 0}
-                fullWidth
-                error={(workflowSupportedLanguages || []).length > 0 && !effectiveDefaultLanguage}
-                helperText={
-                  (workflowSupportedLanguages || []).length === 0
-                    ? "Select supported languages first"
-                    : undefined
-                }
-              >
-                {(workflowSupportedLanguages || []).map((code) => {
-                  const match = availableLanguages.find(
-                    (l) => l.code.toLowerCase() === String(code).toLowerCase()
-                  );
-                  return (
-                    <MenuItem key={code} value={code.toLowerCase()}>
-                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                        {match ? match.name : code} ({code.toUpperCase()})
-                      </Typography>
-                    </MenuItem>
-                  );
-                })}
-              </MuiTextField>
-            </div>
-          </div>
-
-          {/* Unified Two-Column Main Layout */}
-          <div className={styles.splitLayout}>
-            {/* Left Pane: Message Codes List */}
-            <div className={styles.listPane}>
-              <div className={styles.listPaneHeader}>
-                <div className={styles.listTitleGroup}>
-                  <span className={styles.listTitle}>Message Codes</span>
-                  <span className={styles.countBadge}>{translations.length}</span>
+                    icon={<Plus size={14} />}
+                    onClick={() => runGuarded(applyCreateMode)}
+                  >
+                    Add Code
+                  </WeaverButton>
                 </div>
-                <WeaverButton variant="contained" color="primary" onClick={handleStartCreate} size="small">
-                  <Plus size={14} style={{ marginRight: 4 }} />
-                  Add Code
-                </WeaverButton>
-              </div>
 
-              {/* Search */}
-              <div className={styles.listSearchArea}>
-                <div className={styles.searchWrapper}>
-                  <Search size={14} className={styles.searchIcon} />
-                  <input
-                    type="text"
-                    className={styles.searchInput}
-                    placeholder="Search message codes..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                  {searchQuery && (
-                    <button
-                      className={styles.clearSearchBtn}
-                      onClick={() => setSearchQuery("")}
-                      aria-label="Clear search"
-                    >
-                      <X size={12} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Items List */}
-              <div className={styles.itemsList}>
-                {loading && translations.length === 0 ? (
-                  <div className={styles.emptyState}>
-                    <RefreshCw size={24} className="spin-animation" color="var(--color-accent-fg)" />
-                    <span className={styles.emptyTitle}>Loading codes...</span>
-                  </div>
-                ) : filteredTranslations.length === 0 ? (
-                  <div className={styles.emptyState}>
-                    <div className={styles.emptyIcon}>
-                      <Languages size={20} />
-                    </div>
-                    <span className={styles.emptyTitle}>
-                      {searchQuery ? "No matching codes" : "No translations yet"}
-                    </span>
-                    <span className={styles.emptyDesc}>
-                      {searchQuery
-                        ? "Try adjusting your search query."
-                        : "Click '+ Add Code' to define your first message code."}
-                    </span>
-                  </div>
-                ) : (
-                  filteredTranslations.map((item) => {
-                    const isSelected = item.id === selectedId;
-                    const languages = Object.keys(item.translations || {}).filter(
-                      (k) => k && k.toLowerCase() !== "default"
-                    );
-                    const defaultMsg =
-                      item.translations?.[effectiveDefaultLanguage] ||
-                      item.translations?.default ||
-                      (languages.length > 0 ? item.translations?.[languages[0]] : "") ||
-                      "";
-
-                    return (
-                      <div
-                        key={item.id}
-                        className={`${styles.itemCard} ${isSelected ? styles.itemCardActive : ""}`}
-                        onClick={() => handleSelectTranslation(item)}
+                {/* Search */}
+                <div className={styles.listSearchArea}>
+                  <div className={styles.searchWrapper}>
+                    <Search size={14} className={styles.searchIcon} aria-hidden="true" />
+                    <input
+                      type="text"
+                      className={styles.searchInput}
+                      placeholder="Filter by code or text..."
+                      aria-label="Filter message codes"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        className={styles.clearSearchBtn}
+                        onClick={() => setSearchQuery("")}
+                        aria-label="Clear search"
                       >
-                        <div className={styles.itemCardHeader}>
-                          <span className={styles.codeTitle}>{item.messageCode}</span>
-                          <Tooltip title="Delete translation">
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Items List */}
+                <div className={styles.itemsList} role="list" aria-label="Message codes">
+                  {loading && translations.length === 0 ? (
+                    <div className={styles.skeletonList} aria-label="Loading translations">
+                      <div className={styles.skeletonCard} />
+                      <div className={styles.skeletonCard} />
+                      <div className={styles.skeletonCard} />
+                      <div className={styles.skeletonCard} />
+                    </div>
+                  ) : filteredTranslations.length === 0 ? (
+                    <div className={styles.emptyState}>
+                      <div className={styles.emptyIcon}>
+                        <Languages size={18} aria-hidden="true" />
+                      </div>
+                      <span className={styles.emptyTitle}>
+                        {searchQuery ? "No matching codes" : "No translations yet"}
+                      </span>
+                      <span className={styles.emptyDesc}>
+                        {searchQuery
+                          ? "Try another message code or phrase, or clear the search filter."
+                          : "Add your first message code to localize responses for this workflow."}
+                      </span>
+                      {searchQuery ? (
+                        <WeaverButton
+                          variant="text"
+                          color="primary"
+                          size="small"
+                          onClick={() => setSearchQuery("")}
+                        >
+                          Clear filter
+                        </WeaverButton>
+                      ) : (
+                        <WeaverButton
+                          variant="outlined"
+                          color="primary"
+                          size="small"
+                          icon={<Plus size={14} />}
+                          onClick={() => runGuarded(applyCreateMode)}
+                        >
+                          Add first code
+                        </WeaverButton>
+                      )}
+                    </div>
+                  ) : (
+                    filteredTranslations.map((item) => {
+                      const isSelected = item.id === selectedId;
+                      const map = item.translations || {};
+                      const hasDefaultText = Boolean(
+                        (map[effectiveDefaultLanguage] || map.default || "").trim()
+                      );
+                      const filledLangsCount = activeWorkflowLanguages.filter(
+                        (lang) => Boolean((map[lang] || "").trim())
+                      ).length;
+                      const isComplete =
+                        hasDefaultText && filledLangsCount === activeWorkflowLanguages.length;
+
+                      const defaultMsg =
+                        map[effectiveDefaultLanguage] ||
+                        map.default ||
+                        Object.entries(map).find(
+                          ([k, v]) => k.toLowerCase() !== "default" && Boolean(v?.trim())
+                        )?.[1] ||
+                        "";
+
+                      return (
+                        <div
+                          key={item.id}
+                          role="listitem"
+                          className={`${styles.itemRow} ${isSelected ? styles.itemRowActive : ""}`}
+                        >
+                          <button
+                            type="button"
+                            className={styles.itemSelectBtn}
+                            aria-current={isSelected ? "true" : undefined}
+                            onClick={() => runGuarded(() => applySelection(item))}
+                          >
+                            <div className={styles.itemHeaderLine}>
+                              <span className={styles.codeTitle}>{item.messageCode}</span>
+                            </div>
+
+                            <div className={styles.itemPreview} title={defaultMsg}>
+                              {defaultMsg || (
+                                <span className={styles.itemPreviewEmpty}>
+                                  No {effectiveDefaultLanguage.toUpperCase()} text
+                                </span>
+                              )}
+                            </div>
+
+                            <div className={styles.itemFooter}>
+                              <div className={styles.itemLangPills}>
+                                {activeWorkflowLanguages.map((lang) => {
+                                  const present = Boolean((map[lang] || "").trim());
+                                  return (
+                                    <span
+                                      key={lang}
+                                      className={`${styles.langPillSmall} ${
+                                        !present ? styles.langPillMissing : ""
+                                      }`}
+                                      title={
+                                        present
+                                          ? `${lang.toUpperCase()} translated`
+                                          : `${lang.toUpperCase()} missing`
+                                      }
+                                    >
+                                      {lang.toUpperCase()}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+
+                              <span
+                                className={`${styles.coverageStatus} ${
+                                  !hasDefaultText ? styles.coverageDangerText : ""
+                                }`}
+                              >
+                                <span
+                                  className={`${styles.statusDot} ${
+                                    !hasDefaultText
+                                      ? styles.statusDotDanger
+                                      : isComplete
+                                        ? styles.statusDotSuccess
+                                        : styles.statusDotWarn
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                {!hasDefaultText
+                                  ? "Missing default"
+                                  : isComplete
+                                    ? "Complete"
+                                    : `${filledLangsCount}/${activeWorkflowLanguages.length}`}
+                              </span>
+                            </div>
+                          </button>
+
+                          <Tooltip title={`Delete ${item.messageCode}`}>
                             <button
                               type="button"
                               className={styles.deleteItemBtn}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteTranslation(item.id, item.messageCode);
-                              }}
+                              onClick={() =>
+                                setDeleteTarget({ id: item.id, code: item.messageCode })
+                              }
                               aria-label={`Delete ${item.messageCode}`}
                             >
                               <Trash2 size={13} />
                             </button>
                           </Tooltip>
                         </div>
-
-                        <div className={styles.itemPreview} title={defaultMsg}>
-                          {defaultMsg || <em style={{ color: "var(--color-fg-muted)" }}>No default translation</em>}
-                        </div>
-
-                        <div className={styles.itemFooter}>
-                          <div className={styles.itemLangPills}>
-                            {languages.map((lang) => (
-                              <span
-                                key={lang}
-                                className={styles.langPillSmall}
-                              >
-                                {lang.toUpperCase()}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Right Pane: Form to Add or Edit */}
-            <div className={styles.formPane}>
-              {/* Form Pane Header */}
-              <div className={styles.formPaneHeader}>
-                <div className={styles.formTitleGroup}>
-                  <span className={styles.formTitle}>
-                    {selectedId ? `Edit: ${selectedTranslation?.messageCode || messageCode}` : "Add Translation"}
-                  </span>
+                      );
+                    })
+                  )}
                 </div>
+              </div>
 
-                <div className={styles.formHeaderActions}>
-                  {selectedId && (
-                    <>
+              {/* Right Pane: Add / Edit Form */}
+              <div className={styles.formPane}>
+                <div className={styles.formPaneHeader}>
+                  <div className={styles.formTitleGroup}>
+                    <h3 className={styles.formTitle}>
+                      {selectedId ? (
+                        <>
+                          <span>Edit</span>
+                          <span className={styles.formTitleCode}>
+                            {selectedTranslation?.messageCode || messageCode}
+                          </span>
+                        </>
+                      ) : (
+                        "Add Translation"
+                      )}
+                    </h3>
+                    {isDirty && (
+                      <span className={styles.unsavedIndicator}>
+                        <span
+                          className={`${styles.statusDot} ${styles.statusDotWarn}`}
+                          aria-hidden="true"
+                        />
+                        Unsaved changes
+                      </span>
+                    )}
+                  </div>
+
+                  <div className={styles.formHeaderActions}>
+                    {messageCode.trim() && (
                       <Tooltip
                         title={
                           copiedExpression
                             ? "Copied!"
-                            : `Copy \${workflow.translations.${messageCode}}`
+                            : `Copy \${workflow.translations.${messageCode.trim()}}`
                         }
                       >
                         <button
@@ -764,126 +992,204 @@ export function WorkflowTranslationsModal({
                           onClick={() => handleCopyExpression(messageCode)}
                         >
                           {copiedExpression ? (
-                            <Check size={13} color="#10b981" />
+                            <Check size={13} className={styles.copyIconSuccess} />
                           ) : (
                             <Copy size={13} />
                           )}
-                          <span>Copy Expression</span>
+                          <span>{copiedExpression ? "Copied" : "Copy Expression"}</span>
                         </button>
                       </Tooltip>
+                    )}
 
-                      <WeaverButton variant="outlined" color="inherit" size="small" onClick={handleStartCreate}>
-                        <Plus size={14} style={{ marginRight: 4 }} />
-                        New Translation
+                    {selectedId && (
+                      <WeaverButton
+                        variant="outlined"
+                        color="primary"
+                        size="small"
+                        icon={<Plus size={14} />}
+                        onClick={() => runGuarded(applyCreateMode)}
+                      >
+                        New Code
                       </WeaverButton>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {/* Form Pane Body */}
-              <div className={styles.formPaneBody}>
-                {/* Message Code Input */}
-                <div>
-                  <WeaverTextField
-                    label="Message Code *"
-                    placeholder="e.g. transfer_success, insufficient_balance"
-                    value={messageCode}
-                    onChange={(value) => setMessageCode(value || "")}
-                  />
+                    )}
+                  </div>
                 </div>
 
-                {/* Section Header */}
-                <div className={styles.sectionHeader}>
-                  <span className={styles.sectionTitle}>Translations</span>
-                </div>
-
-                {/* Language Fields */}
-                <div className={styles.langInputsList}>
-                  {effectiveSupported.map((lang) => {
-                    const isDefault =
-                      lang.toLowerCase() === effectiveDefaultLanguage.toLowerCase();
-                    const isRtl = lang.toLowerCase() === "ar";
-                    const match = availableLanguages.find(
-                      (l) => l.code.toLowerCase() === lang.toLowerCase()
-                    );
-                    const langLabel = match ? `${match.name} (${lang.toUpperCase()})` : lang.toUpperCase();
-
-                    return (
-                      <div key={lang} className={styles.langFieldGroup}>
-                        <div className={styles.langFieldHeader}>
-                          <label className={styles.langFieldLabel}>
-                            <span>{langLabel}</span>
-                            {isDefault && <span className={styles.defaultTag}>Default *</span>}
-                          </label>
-                        </div>
-
-                        <textarea
-                          className={`${styles.textarea} ${isRtl ? styles.textareaRtl : ""}`}
-                          rows={3}
-                          placeholder={`Enter ${match ? match.name : lang.toUpperCase()} translation...`}
-                          value={formTranslations[lang] || ""}
-                          onChange={(e) => handleTranslationTextChange(lang, e.target.value)}
-                        />
+                {/* Form Pane Body */}
+                <div className={styles.formPaneBody}>
+                  <div>
+                    <WeaverTextField
+                      label="Message Code"
+                      required
+                      placeholder="e.g. transfer_success, insufficient_balance"
+                      value={messageCode}
+                      errorMessage={codeError}
+                      onChange={(value) => {
+                        setMessageCode(value || "");
+                        if ((value || "").trim()) {
+                          setCodeError(undefined);
+                        }
+                      }}
+                    />
+                    {messageCode.trim() && (
+                      <div className={styles.expressionHint}>
+                        <span>Expression:</span>
+                        <code className={styles.expressionCode}>
+                          {`\${workflow.translations.${messageCode.trim()}}`}
+                        </code>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
+                    )}
+                  </div>
 
-              {/* Form Pane Footer */}
-              <div className={styles.formPaneFooter}>
-                <div className={styles.footerLeft}>
-                  {selectedId && (
+                  <div className={styles.sectionHeader}>
+                    <span className={styles.sectionTitle}>Translations</span>
+                    <span className={styles.sectionMeta}>
+                      {filledCount} of {effectiveSupported.length} filled
+                    </span>
+                  </div>
+
+                  <div className={styles.langInputsList}>
+                    {effectiveSupported.map((lang) => {
+                      const isDefault =
+                        lang.toLowerCase() === effectiveDefaultLanguage.toLowerCase();
+                      const isRtl = lang.toLowerCase() === "ar";
+                      const match = availableLanguages.find(
+                        (l) => l.code.toLowerCase() === lang.toLowerCase()
+                      );
+                      const langName = match ? match.name : lang.toUpperCase();
+                      const value = formTranslations[lang] || "";
+                      const hasDefaultError = isDefault && Boolean(defaultTextError);
+                      const textareaId = `workflow-translation-input-${lang}`;
+
+                      return (
+                        <div key={lang} className={styles.langFieldGroup}>
+                          <div className={styles.langFieldHeader}>
+                            <label htmlFor={textareaId} className={styles.langFieldLabel}>
+                              <span>{langName}</span>
+                              <span className={styles.langCodeTag}>{lang.toUpperCase()}</span>
+                              {isDefault && <span className={styles.defaultTag}>Default *</span>}
+                            </label>
+                            {!isDefault && !value.trim() && (
+                              <span className={styles.langMissingNote}>Optional</span>
+                            )}
+                          </div>
+
+                          <textarea
+                            id={textareaId}
+                            className={`${styles.textarea} ${isRtl ? styles.textareaRtl : ""} ${
+                              hasDefaultError ? styles.textareaError : ""
+                            }`}
+                            rows={3}
+                            placeholder={`Enter ${langName} translation...`}
+                            value={value}
+                            aria-invalid={hasDefaultError ? "true" : undefined}
+                            onChange={(e) => handleTranslationTextChange(lang, e.target.value)}
+                          />
+                          {hasDefaultError && (
+                            <span className={styles.fieldErrorText} role="alert">
+                              {defaultTextError}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Form Pane Footer */}
+                <div className={styles.formPaneFooter}>
+                  <div className={styles.footerLeft}>
+                    {selectedId && (
+                      <WeaverButton
+                        variant="outlined"
+                        color="error"
+                        size="small"
+                        icon={<Trash2 size={14} />}
+                        onClick={() =>
+                          setDeleteTarget({
+                            id: selectedId,
+                            code: selectedTranslation?.messageCode || messageCode,
+                          })
+                        }
+                        disabled={saving || deleting}
+                      >
+                        Delete
+                      </WeaverButton>
+                    )}
+                  </div>
+
+                  <div className={styles.footerRight}>
+                    <WeaverButton
+                      variant="text"
+                      color="primary"
+                      onClick={handleResetForm}
+                      disabled={!isDirty || saving || deleting}
+                    >
+                      {selectedId ? "Discard Changes" : "Clear"}
+                    </WeaverButton>
+
                     <WeaverButton
                       variant="contained"
-                      color="error"
-                      size="small"
-                      onClick={() =>
-                        handleDeleteTranslation(selectedId, selectedTranslation?.messageCode || messageCode)
-                      }
-                      disabled={saving}
+                      color="primary"
+                      mode={selectedId ? "update" : "save"}
+                      loading={saving}
+                      disabled={deleting}
+                      onAction={handleSaveTranslation}
                     >
-                      <Trash2 size={14} style={{ marginRight: 6 }} />
-                      Delete
+                      {selectedId ? "Update Translation" : "Save Translation"}
                     </WeaverButton>
-                  )}
-                </div>
-
-                <div className={styles.footerRight}>
-                  {selectedId ? (
-                    <WeaverButton variant="outlined" color="inherit" onClick={handleStartCreate} disabled={saving}>
-                      Switch to New
-                    </WeaverButton>
-                  ) : (
-                    <WeaverButton
-                      variant="outlined"
-                      color="inherit"
-                      onClick={() => {
-                        setMessageCode("");
-                        const resetMap: Record<string, string> = {};
-                        effectiveSupported.forEach((l) => (resetMap[l] = ""));
-                        setFormTranslations(resetMap);
-                      }}
-                      disabled={saving}
-                    >
-                      Clear
-                    </WeaverButton>
-                  )}
-
-                  <WeaverButton variant="contained" color="primary" onClick={handleSaveTranslation} disabled={saving}>
-                    {saving
-                      ? "Saving..."
-                      : selectedId
-                      ? "Update Translation"
-                      : "Save Translation"}
-                  </WeaverButton>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </Box>
-      </Fade>
-    </Modal>
+          </Box>
+        </Fade>
+      </Modal>
+
+      <WeaverConfirmDialog
+        open={Boolean(deleteTarget)}
+        intent="danger"
+        title="Delete translation?"
+        message={
+          deleteTarget ? (
+            <>
+              Remove message code{" "}
+              <code className={styles.expressionCode}>{deleteTarget.code}</code> from{" "}
+              {workflowName}? Workflows referencing{" "}
+              <code className={styles.expressionCode}>
+                {`\${workflow.translations.${deleteTarget.code}}`}
+              </code>{" "}
+              will no longer resolve it.
+            </>
+          ) : undefined
+        }
+        confirmLabel="Delete"
+        cancelLabel="Cancel"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+      />
+
+      <WeaverConfirmDialog
+        open={Boolean(pendingDiscardAction)}
+        intent="warning"
+        title="Discard unsaved changes?"
+        message={
+          messageCode.trim()
+            ? `You have unsaved edits for '${messageCode.trim()}'. Discard them and continue?`
+            : "You have unsaved edits in this translation. Discard them and continue?"
+        }
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        onConfirm={() => {
+          const pending = pendingDiscardAction;
+          setPendingDiscardAction(null);
+          pending?.action();
+        }}
+        onCancel={() => setPendingDiscardAction(null)}
+      />
+    </>
   );
 }

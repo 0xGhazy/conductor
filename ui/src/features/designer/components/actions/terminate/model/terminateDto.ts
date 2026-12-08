@@ -6,9 +6,12 @@ export interface TerminateActionConfig extends BaseActionConfig {
   status?: string;
   reason?: string;
   output?: unknown;
+  messageCode?: string;
+  languageCode?: string;
+  variables?: unknown;
 }
 
-export interface TerminateNodeData extends WeaverActionNodeData<TerminateActionConfig> {}
+export type TerminateNodeData = WeaverActionNodeData<TerminateActionConfig>;
 
 export interface NodePosition {
   x?: string | number;
@@ -51,6 +54,8 @@ export const buildTerminateDraftData = (data?: TerminateNodeData | null): Termin
     data?.config?.name ?? data?.config?.referenceName ?? data?.config?.reference ?? ""
   ).trim();
   const referenceName = existingRefName || generateTerminateReferenceName();
+  const messageCode = String(data?.config?.messageCode ?? "").trim();
+  const hasReason = data?.config?.reason !== undefined;
 
   return {
     ...(data ?? {}),
@@ -61,30 +66,54 @@ export const buildTerminateDraftData = (data?: TerminateNodeData | null): Termin
       referenceName,
       reference: referenceName,
       status: String(data?.config?.status || "COMPLETED").toUpperCase(),
-      reason: data?.config?.reason || "Workflow terminated",
+      reason: hasReason ? data?.config?.reason : messageCode ? "" : "Workflow terminated",
       output: data?.config?.output ?? {},
+      messageCode,
+      languageCode: String(data?.config?.languageCode ?? "").trim(),
+      variables: data?.config?.variables ?? {},
     },
   };
 };
 
 export const exportTerminateActionData = (
   nodeData?: TerminateNodeData | null,
-  nodeId?: string,
-  position?: NodePosition
+  ..._meta: [nodeId?: string, position?: NodePosition]
 ) => {
+  void _meta;
   const cfg = nodeData?.config ?? {};
   const taskReferenceName =
     String(cfg.taskReferenceName ?? cfg.referenceName ?? cfg.name ?? "terminate").trim() ||
     "terminate";
+  const messageCode = String(cfg.messageCode ?? "").trim();
+  const languageCode = String(cfg.languageCode ?? "").trim();
+  const rawReason = cfg.reason !== undefined ? String(cfg.reason).trim() : "";
+  const variables = normalizeTerminateWorkflowOutput(cfg.variables);
+
+  const inputParameters: Record<string, unknown> = {
+    terminationStatus: String(cfg.status || "COMPLETED").toUpperCase(),
+    workflowOutput: normalizeTerminateWorkflowOutput(cfg.output),
+  };
+
+  if (rawReason) {
+    inputParameters.terminationReason = rawReason;
+  } else if (!messageCode) {
+    inputParameters.terminationReason = "Workflow terminated";
+  }
+
+  if (messageCode) {
+    inputParameters.messageCode = messageCode;
+    if (languageCode && languageCode !== "default") {
+      inputParameters.languageCode = languageCode;
+    }
+    if (Object.keys(variables).length > 0) {
+      inputParameters.variables = variables;
+    }
+  }
 
   return {
     name: "terminate",
     taskReferenceName,
-    inputParameters: {
-      terminationStatus: String(cfg.status || "COMPLETED").toUpperCase(),
-      workflowOutput: normalizeTerminateWorkflowOutput(cfg.output),
-      terminationReason: cfg.reason || "Workflow terminated",
-    },
+    inputParameters,
     type: "TERMINATE",
   };
 };

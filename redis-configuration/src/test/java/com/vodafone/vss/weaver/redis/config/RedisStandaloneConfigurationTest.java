@@ -101,10 +101,38 @@ class RedisStandaloneConfigurationTest {
 
     @Test
     void createUnifiedJedis_withAuthUser() {
-        // Verify config doesn't crash when user is set (no ACL on test Redis, so just confirm no
-        // exception)
-        properties.setUser(null); // reset to no user
-        UnifiedJedis jedis = config.createUnifiedJedis(properties);
-        assertEquals("PONG", jedis.ping());
+        // Verify setting user without a password on an unauthenticated Redis still connects cleanly
+        properties.setUser("default");
+        try {
+            UnifiedJedis jedis = config.createUnifiedJedis(properties);
+            assertEquals("PONG", jedis.ping());
+        } finally {
+            properties.setUser(null);
+        }
+    }
+
+    @Test
+    void createUnifiedJedis_authenticatesWhenPasswordConfigured() {
+        try (GenericContainer<?> authRedis =
+                new GenericContainer<>(DockerImageName.parse("redis:6.2.6-alpine"))
+                        .withExposedPorts(6379)
+                        .withCommand("redis-server", "--requirepass", "test-secret")) {
+            authRedis.start();
+
+            RedisProperties authProperties = new RedisProperties(new WeaverProperties());
+            authProperties.setHosts(
+                    authRedis.getHost()
+                            + ":"
+                            + authRedis.getFirstMappedPort()
+                            + ":us-east-1c:test-secret");
+            authProperties.setUser("default");
+            authProperties.setMaxConnectionsPerHost(5);
+            authProperties.setMinIdleConnections(1);
+            authProperties.setMaxIdleConnections(3);
+
+            try (UnifiedJedis jedis = config.createUnifiedJedis(authProperties)) {
+                assertEquals("PONG", jedis.ping());
+            }
+        }
     }
 }

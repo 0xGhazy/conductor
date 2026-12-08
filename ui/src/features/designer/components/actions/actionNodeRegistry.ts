@@ -105,6 +105,32 @@ const ACTION_NODE_BEHAVIORS: Record<string, ActionNodeBehavior> = {
     ConfigForm: TerminateConfigForm,
     modalWidth: 1000,
     buildInitialDraft: buildTerminateDraftData,
+    extractJsonUpdate: (parsed) => {
+      const input = parsed?.inputParameters ?? {};
+      const refName = String(
+        parsed?.taskReferenceName ?? parsed?.referenceName ?? "terminate"
+      ).trim();
+      const messageCode = String(input.messageCode ?? "").trim();
+      return {
+        name: parsed?.name || "Terminate",
+        config: {
+          name: refName,
+          referenceName: refName,
+          reference: refName,
+          status: String(input.terminationStatus ?? "COMPLETED").toUpperCase(),
+          reason:
+            input.terminationReason !== undefined
+              ? String(input.terminationReason)
+              : messageCode
+                ? ""
+                : "Workflow terminated",
+          output: input.workflowOutput ?? {},
+          messageCode,
+          languageCode: String(input.languageCode ?? "").trim(),
+          variables: input.variables ?? {},
+        },
+      };
+    },
     serializeForJson: (d, nid, pos) =>
       JSON.stringify(exportTerminateActionData(d, nid, pos), null, 2),
   },

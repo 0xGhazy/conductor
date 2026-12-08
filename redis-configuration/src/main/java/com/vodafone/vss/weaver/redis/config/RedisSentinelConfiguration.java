@@ -139,9 +139,10 @@ public class RedisSentinelConfiguration extends RedisConfiguration {
             DefaultJedisClientConfig.Builder builder,
             RedisProperties redisProperties,
             String password) {
-        if (isNotBlank(redisProperties.getUser())) {
-            builder.user(redisProperties.getUser()).password(password);
-        } else if (password != null) {
+        if (password != null) {
+            if (isNotBlank(redisProperties.getUser())) {
+                builder.user(redisProperties.getUser());
+            }
             builder.password(password);
         }
     }

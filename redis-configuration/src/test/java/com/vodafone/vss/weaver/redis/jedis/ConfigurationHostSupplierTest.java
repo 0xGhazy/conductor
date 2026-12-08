@@ -22,6 +22,7 @@ import com.vodafone.vss.weaver.redis.config.RedisProperties;
 import com.netflix.dyno.connectionpool.Host;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -84,6 +85,21 @@ public class ConfigurationHostSupplierTest {
         assertEquals(6432, firstHost.getPort());
         assertEquals("us-east-1c", firstHost.getRack());
         assertEquals("password", firstHost.getPassword());
+        assertTrue(firstHost.isUp());
+    }
+
+    @Test
+    public void getHostWithTrailingEmptyPassword() {
+        when(properties.getHosts()).thenReturn("redis1:6432:us-east-1c:");
+
+        List<Host> hosts = configurationHostSupplier.getHosts();
+        assertEquals(1, hosts.size());
+
+        Host firstHost = hosts.get(0);
+        assertEquals("redis1", firstHost.getHostName());
+        assertEquals(6432, firstHost.getPort());
+        assertEquals("us-east-1c", firstHost.getRack());
+        assertNull(firstHost.getPassword());
         assertTrue(firstHost.isUp());
     }
 }
